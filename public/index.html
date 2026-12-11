@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore large astronomy images and review candidates for lenses, galaxies, clusters, mergers, and transients.">
+  <title>Plebescope</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/openseadragon.js" defer></script>
+  <script type="module" src="/viewer.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <h1>Plebescope</h1>
+    </div>
+    <div class="actions">
+      <select id="example" aria-label="Roman example">
+        <option value="" hidden>Roman examples</option>
+        <option value="roman">Abell 3128</option>
+        <option value="fornax">Fornax A</option>
+      </select>
+      <button id="choose" type="button" class="primary">Open JPEG</button>
+      <input id="file" type="file" accept="image/jpeg,.jpg,.jpeg" hidden>
+    </div>
+  </header>
+  <main>
+    <section class="workspace" aria-label="Image workspace">
+      <header class="image-bar">
+        <div class="file-detail">
+          <h2 id="image-name">Abell 3128</h2>
+          <div id="image-size" class="metadata"></div>
+        </div>
+        <div class="view-actions">
+          <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+          <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+          <button id="fit" type="button">Fit</button>
+        </div>
+      </header>
+      <div class="canvas">
+        <div id="viewer" aria-label="Zoomable astronomy image"></div>
+        <div id="notice" class="notice" role="status">Opening Roman example…</div>
+      </div>
+      <footer class="image-footer">
+        <span id="credit">NASA, Caltech/IPAC, STScI</span>
+        <span id="zoom" class="metadata"></span>
+      </footer>
+    </section>
+    <aside class="inspector" aria-label="Candidate inspector">
+      <header>
+        <h2 id="candidate-title">Lens candidates</h2>
+        <label class="toggle"><input id="show-boxes" type="checkbox" checked> Show boxes</label>
+      </header>
+      <label class="mode-control" for="mode">
+        <span>Detection mode</span>
+        <select id="mode">
+          <option value="lenses">Lenses</option>
+          <option value="galaxies">Galaxies</option>
+          <option value="clusters">Galaxy clusters</option>
+          <option value="mergers">Galaxy mergers</option>
+          <option value="supernovae">Supernovae</option>
+        </select>
+      </label>
+      <div id="comparison" class="comparison" hidden>
+        <button id="choose-reference" type="button">Choose earlier JPEG</button>
+        <input id="reference-file" type="file" accept="image/jpeg,.jpg,.jpeg" hidden>
+        <span id="reference-name" class="metadata" aria-live="polite"></span>
+      </div>
+      <button id="scan" class="scan" type="button" disabled>Scan for arcs</button>
+      <p id="scan-status" aria-live="polite">Looks for blue arcs around warm, bright galaxies. Results need visual review.</p>
+      <ul id="candidates" aria-label="Lens regions"></ul>
+    </aside>
+  </main>
+</body>
+</html>

@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+import { scanPyramid } from './detector.js';
+import { galaxies, galaxyCatalogue, galaxyClusters, galaxyMergers } from './sky-scan.js';
+import { supernovaCandidates } from './transients.js';
+import { modes } from './public/modes.js';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const cache = await mkdtemp(join(tmpdir(), 'plebescope-'));
+const images = new Map();
+const tileSize = 512;
+const overlap = 64;
+const credit = 'NASA, Caltech/IPAC, STScI';
+const tileHost = 'https://stsci-opo.org/';
+const nasaImages = 'https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/';
+const samples = new Map([
+  ['roman', {
+    source: 'STScI-01M8G3A09A2C9YBP30DJNDAQNK',
+    jpeg: 'STScI-01M8YEM6DKGDVYNZAXYC0F3DBX.jpg',
+    image: {
+      id: 'roman', name: 'Abell 3128', width: 31000, height: 21000,
+      tileSize: 256, overlap: 1, format: 'jpg', tiles: '/tiles/roman/', credit,
+      reference: { id: 'nasa-lens', x: 11060, y: 11102, width: 246, height: 214 },
+    },
+  }],
+  ['fornax', {
+    source: 'STScI-01M89HW1PJ88FH3T7X9EATNR95',
+    jpeg: 'STScI-01M90ZZTSTZEH4SZN6SVCJZVN4.jpg/jcr:content/renditions/100.jpg',
+    image: {
+      id: 'fornax', name: 'Fornax A', width: 30237, height: 19976,
+      tileSize: 256, overlap: 1, format: 'png', tiles: '/tiles/fornax/', credit,
+      reference: { id: 'nasa-lens', x: 6000, y: 17930, width: 124, height: 116 },
+      interactingPair: { id: 'nasa-pair', x: 2190, y: 15520, width: 255, height: 132 },
+    },
+  }],
+]);
+const assets = new Map([
+  ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
+  ['/viewer.js', ['public/viewer.js', 'text/javascript; charset=utf-8']],
+  ['/modes.js', ['public/modes.js', 'text/javascript; charset=utf-8']],
+  ['/openseadragon.js', ['node_modules/openseadragon/build/openseadragon/openseadragon.min.js', 'text/javascript; charset=utf-8']],
+]);
+
+const port = Number(process.env.PLEBESCOPE_PORT ?? process.env.LENS_VIEWER_PORT ?? 8884);
+let processing = false;
+const samplePyramids = new Map();
+
+function respond(res, data, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+async function makePyramid(path, file) {
+  const info = await sharp(file, { limitInputPixels: false, sequentialRead: true }).metadata();
+  if (info.format !== 'jpeg') throw new Error('Choose a JPEG image.');
+  const swap = [5, 6, 7, 8].includes(info.orientation);
+  const width = swap ? info.height : info.width;
+  const height = swap ? info.width : info.height;
+  await sharp(file, { limitInputPixels: false, sequentialRead: true })
+    .autoOrient()
+    .flatten({ background: '#000000' })
+    .jpeg({ quality: 94, chromaSubsampling: '4:4:4' })
+    .tile({ size: tileSize, overlap, layout: 'dz', skipBlanks: -1 })
+    .toFile(join(path, 'image.dz'));
+  return { path: join(path, 'image_files'), width, height, tileSize, overlap };
+}
+
+async function acceptImage(req, res) {
+  if (req.headers['content-type'] !== 'image/jpeg') {
+    respond(res, { error: 'Choose a JPEG image.' }, 415);
+    return;
+  }
+  const id = randomUUID();
+  const path = join(cache, id);
+  await mkdir(path);
+  try {
+    const file = join(path, 'source.jpg');
+    await pipeline(req, createWriteStream(file));
+    let name;
+    try { name = decodeURIComponent(req.headers['x-file-name'] ?? 'Image.jpg'); }
+    catch { name = 'Image.jpg'; }
+    const pyramid = await makePyramid(path, file);
+    await rm(file);
+    images.set(id, { ...pyramid });
+    const { width, height } = pyramid;
+    respond(res, { id, name, width, height, tileSize, overlap, format: 'jpeg', tiles: `/tiles/${id}/` });
+  } catch (error) {
+    await rm(path, { recursive: true, force: true });
+    if (!res.destroyed) respond(res, { error: error.message }, 422);
+  }
+}
+
+async function prepareSample({ jpeg }) {
+  const path = await mkdtemp(join(cache, 'sample-'));
+  try {
+    const file = join(path, 'source.jpg');
+    const response = await fetch(nasaImages + jpeg, { signal: AbortSignal.timeout(300_000) });
+    if (!response.ok) throw new Error('NASA’s example JPEG is temporarily unavailable.');
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(file));
+    const pyramid = await makePyramid(path, file);
+    await rm(file);
+    return pyramid;
+  } catch (error) {
+    await rm(path, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function runScan(pyramid, mode, reference, key) {
+  pyramid.scans ??= new Map();
+  if (pyramid.scans.has(key)) return pyramid.scans.get(key);
+  let candidates;
+  if (mode === 'lenses') {
+    candidates = await scanPyramid(pyramid);
+  } else if (mode === 'supernovae') {
+    candidates = await supernovaCandidates(pyramid, reference);
+  } else {
+    pyramid.catalogue ??= await galaxyCatalogue(pyramid);
+    const detectors = { galaxies, clusters: galaxyClusters, mergers: galaxyMergers };
+    candidates = detectors[mode](pyramid.catalogue, pyramid);
+  }
+  pyramid.scans.set(key, candidates);
+  return candidates;
+}
+
+function toDisplayCoordinates(candidates, image, pyramid) {
+  const x = image.width / pyramid.width;
+  const y = image.height / pyramid.height;
+  return candidates.map(item => ({
+    ...item, x: item.x * x, y: item.y * y, width: item.width * x, height: item.height * y,
+  }));
+}
+
+async function serveFile(res, path, type, cached = false) {
+  const file = createReadStream(path);
+  try {
+    await new Promise((resolve, reject) => file.once('open', resolve).once('error', reject));
+    res.writeHead(200, {
+      'Content-Type': type,
+      'Cache-Control': cached ? 'private, max-age=3600' : 'no-cache',
+    });
+    await pipeline(file, res);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) respond(res, { error: 'File unavailable.' }, error.code === 'ENOENT' ? 404 : 500);
+  }
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
+    if (req.method === 'GET' && assets.has(path)) {
+      const [file, type] = assets.get(path);
+      await serveFile(res, join(root, file), type);
+      return;
+    }
+    const sample = samples.get(path.startsWith('/api/') ? path.slice(5) : '');
+    if (req.method === 'GET' && sample) {
+      respond(res, sample.image);
+      return;
+    }
+    const tile = path.match(/^\/tiles\/([a-z0-9-]+)\/(\d{1,2})\/(\d{1,6}_\d{1,6}\.(jpe?g|png))$/);
+    if (req.method === 'GET' && tile) {
+      const [, id, level, file, format] = tile;
+      const example = samples.get(id);
+      if (example?.image.format === format) {
+        const url = `${tileHost}${example.source}/manifest_files/${level}/${file}`;
+        const upstream = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+        if (!upstream.ok) {
+          respond(res, { error: 'STScI tile unavailable.' }, upstream.status);
+          return;
+        }
+        const type = format === 'png' ? 'image/png' : 'image/jpeg';
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400' });
+        await pipeline(Readable.fromWeb(upstream.body), res);
+      } else if (images.has(id)) {
+        await serveFile(res, join(images.get(id).path, level, file), 'image/jpeg', true);
+      } else {
+        respond(res, { error: 'Image unavailable.' }, 404);
+      }
+      return;
+    }
+    const scan = path.match(/^\/api\/scan\/([a-z0-9-]+)$/);
+    if (req.method === 'POST' && (path === '/api/image' || scan)) {
+      const mode = url.searchParams.get('mode') ?? 'lenses';
+      const referenceId = url.searchParams.get('reference');
+      const reference = images.get(referenceId);
+      if (scan && !Object.hasOwn(modes, mode)) {
+        respond(res, { error: 'Choose a detection mode.' }, 400);
+        return;
+      }
+      if (scan && mode === 'supernovae') {
+        const later = images.get(scan[1]);
+        if (!later || !reference || referenceId === scan[1]) {
+          respond(res, { error: 'Choose separate earlier and later local JPEGs.' }, 400);
+          return;
+        }
+        if (later.width !== reference.width || later.height !== reference.height) {
+          respond(res, { error: 'Both JPEGs must have the same pixel dimensions and be aligned to the same sky.' }, 422);
+          return;
+        }
+      }
+      if (processing) {
+        respond(res, { error: 'An image is already being processed. Try again shortly.' }, 409);
+        return;
+      }
+      processing = true;
+      try {
+        if (!scan) {
+          await acceptImage(req, res);
+        } else if (samples.has(scan[1])) {
+          const id = scan[1];
+          const example = samples.get(id);
+          if (!samplePyramids.has(id)) samplePyramids.set(id, await prepareSample(example));
+          const pyramid = samplePyramids.get(id);
+          const candidates = await runScan(pyramid, mode, undefined, mode);
+          respond(res, { candidates: toDisplayCoordinates(candidates, example.image, pyramid) });
+        } else if (images.has(scan[1])) {
+          const image = images.get(scan[1]);
+          const key = mode === 'supernovae' ? `${mode}:${referenceId}` : mode;
+          respond(res, { candidates: await runScan(image, mode, reference, key) });
+        } else {
+          respond(res, { error: 'Image unavailable.' }, 404);
+        }
+      } finally {
+        processing = false;
+      }
+      return;
+    }
+    respond(res, { error: 'Page unavailable.' }, 404);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) respond(res, { error: error.message }, 502);
+    else if (!res.destroyed) res.destroy();
+  }
+});
+
+server.listen(port, '127.0.0.1', () => console.log(`Plebescope · http://127.0.0.1:${port}`));
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, async () => {
+    server.close();
+    await rm(cache, { recursive: true, force: true });
+    process.exit();
+  });
+}
