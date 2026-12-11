@@ -127,7 +127,7 @@ export function createDarkroom(ui, viewer, changed) {
   ui.engine.textContent = accelerated ? 'WebGL 2' : 'Software';
   canvas.className = 'tone-layer';
   canvas.hidden = true;
-  input.after(canvas);
+  input.after(canvas, ui['survey-window']);
   const sample = document.createElement('canvas');
   sample.width = 320;
   sample.height = 200;
@@ -198,10 +198,22 @@ export function createDarkroom(ui, viewer, changed) {
     label.append(text, output, slider);
     ui['tone-controls'].append(label);
   }
-  let split = 50;
+  let split = 50, survey = '';
+  function splitActive() {
+    return survey ? ui['band-split'].checked : ui.split.checked;
+  }
+  function setSurvey(name) {
+    survey = name;
+    ui.viewer.classList.toggle('comparing', Boolean(survey));
+    ui['wipe-left'].textContent = survey ? 'Roman' : 'Original';
+    ui['wipe-right'].textContent = survey || 'Adjusted';
+    divider(split);
+    changed();
+  }
   function divider(percent) {
     split = Math.max(0, Math.min(100, percent));
-    ui.wipe.hidden = !ui.split.checked;
+    ui.wipe.hidden = !splitActive() || ui.viewer.classList.contains('peeking');
+    ui['survey-window'].style.clipPath = survey && splitActive() ? 'inset(0 0 0 ' + split + '%)' : '';
     ui.divider.style.left = split + '%';
     ui.divider.setAttribute('aria-valuenow', Math.round(split));
     canvas.style.clipPath = ui.split.checked ? 'inset(0 0 0 ' + split + '%)' : '';
@@ -225,7 +237,7 @@ export function createDarkroom(ui, viewer, changed) {
     e.preventDefault();
     divider(split + (e.key === 'ArrowLeft' ? -2 : 2));
   };
-  ui.split.onchange = () => divider(split);
+  ui['band-split'].onchange = ui.split.onchange = () => divider(split);
   ui.adjust.onchange = sync;
   function reset() {
     Object.assign(values, defaults);
@@ -235,5 +247,5 @@ export function createDarkroom(ui, viewer, changed) {
     sync();
   }
   ui['reset-tone'].onclick = reset;
-  return { reset, update, active, clipStars };
+  return { reset, update, active, clipStars, setSurvey, splitActive };
 }

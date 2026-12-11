@@ -7,13 +7,13 @@ function element(tag, text, className) {
   return node;
 }
 
-function resultCard(row, source, select) {
+export function resultCard(row, source, select) {
   const card = element('article', '', 'sky-card');
   const button = element('button');
   button.title = 'Center on this catalog position';
   button.setAttribute('aria-pressed', 'false');
   const heading = element('span', '', 'object-heading');
-  heading.append(element('strong', row.name), element('span', row.separation.toFixed(2) + '″'));
+  heading.append(element('strong', row.name), element('span', row.separation == null ? '' : row.separation.toFixed(2) + '″'));
   button.append(heading);
   if (row.type) button.append(element('span', row.type));
   const facts = [];

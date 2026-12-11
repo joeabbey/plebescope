@@ -71,3 +71,29 @@ export function sexagesimal({ ra, dec }) {
   }
   return [format(ra / 15, 'hms'), (dec < 0 ? '−' : '+') + format(dec, '°′″')];
 }
+
+// Great-circle distance in arcseconds. The haversine remains stable on short baselines.
+export function separation(a, b) {
+  const h = Math.sin((b.dec - a.dec) * rad / 2) ** 2 +
+    Math.cos(a.dec * rad) * Math.cos(b.dec * rad) * Math.sin((b.ra - a.ra) * rad / 2) ** 2;
+  return 7200 * Math.asin(Math.min(1, Math.sqrt(h))) / rad;
+}
+
+export function measure(image, a, b) {
+  const start = skyAt(image, a), end = skyAt(image, b);
+  if (!start || !end) return;
+  const delta = (end.ra - start.ra) * rad;
+  const east = Math.sin(delta) * Math.cos(end.dec * rad);
+  const north = Math.cos(start.dec * rad) * Math.sin(end.dec * rad) -
+    Math.sin(start.dec * rad) * Math.cos(end.dec * rad) * Math.cos(delta);
+  const arcsec = separation(start, end);
+  return { arcsec, angle: arcsec ? (Math.atan2(east, north) / rad + 360) % 360 : null,
+    pixels: Math.hypot(b.x - a.x, b.y - a.y) };
+}
+
+export function skyBox(image, value) {
+  if (!calibration(image) || typeof value !== 'string' || !/^\d+,\d+,\d+,\d+$/.test(value)) return;
+  const [x, y, width, height] = value.split(',').map(Number);
+  if (width < 1 || height < 1 || x + width > image.width || y + height > image.height) return;
+  return { x, y, width, height };
+}

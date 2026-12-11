@@ -51,9 +51,20 @@
       </header>
       <div class="canvas">
         <div id="viewer" aria-label="Zoomable astronomy image"></div>
+        <div id="survey-window" hidden></div>
+        <div id="sky-drawing" hidden>
+          <div id="pins-simbad"></div>
+          <div id="pins-wise"></div>
+          <svg id="ruler" hidden aria-hidden="true">
+            <line id="baseline"></line>
+            <circle id="point-a" r="5"></circle>
+            <circle id="point-b" r="5"></circle>
+          </svg>
+          <span id="distance" hidden></span>
+        </div>
         <div id="selection" hidden><div></div></div>
         <div id="wipe" hidden>
-          <span>Original</span><span>Adjusted</span>
+          <span id="wipe-left">Original</span><span id="wipe-right">Adjusted</span>
           <div id="divider" role="slider" tabindex="0" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
         </div>
         <div id="minimap" aria-label="Field overview" title="Click or drag to move around"></div>
@@ -92,10 +103,50 @@
     <aside class="inspector" aria-label="Image inspector">
       <nav class="switcher" aria-label="Inspector">
         <button type="button" id="explore" aria-pressed="true" aria-controls="field">Explore</button>
+        <button type="button" id="layers" aria-pressed="false" aria-controls="observatory" hidden>Layers</button>
         <button type="button" id="catalog" aria-pressed="false" aria-controls="sky-panel">Catalog</button>
         <button type="button" id="detect" aria-pressed="false" aria-controls="detection">Detect</button>
         <button type="button" id="darkroom" aria-pressed="false" aria-controls="develop">Darkroom</button>
       </nav>
+      <section id="observatory" hidden>
+        <header><h2>Compare surveys</h2><button id="reset-layers" type="button">Reset</button></header>
+        <label class="mode-control"><span>Survey over Roman</span>
+          <select id="band">
+            <option value="">Roman only</option>
+            <option value="des" data-label="DES DR2">Optical · DES DR2</option>
+            <option value="dss" data-label="DSS2">Optical · DSS2</option>
+            <option value="mass" data-label="2MASS">Near-infrared · 2MASS</option>
+            <option value="wise" data-label="AllWISE">Infrared · AllWISE</option>
+            <option value="galex" data-label="GALEX">Ultraviolet · GALEX AIS</option>
+          </select>
+        </label>
+        <div id="band-settings" hidden>
+          <div class="compare-tools">
+            <label class="toggle"><input id="band-split" type="checkbox" checked> Split view</label>
+            <label for="opacity">Opacity <output id="opacity-value">100%</output></label>
+          </div>
+          <input type="range" id="opacity" min="0" max="100" value="100">
+        </div>
+        <p id="band-info" class="metadata" role="status"></p>
+        <section>
+          <h2>Catalog overlays</h2>
+          <label class="layer-toggle"><input id="show-simbad" aria-label="SIMBAD" type="checkbox"><span class="key simbad"></span> SIMBAD <small id="count-simbad" role="status"></small></label>
+          <label class="layer-toggle"><input id="show-wise" aria-label="AllWISE" type="checkbox"><span class="key wise"></span> AllWISE <small id="count-wise" role="status"></small></label>
+          <label class="toggle"><input id="show-labels" type="checkbox"> Show names</label>
+          <p id="layer-guide" class="metadata">Select a marker for details. Zoom in to separate nearby sources.</p>
+          <div id="pin-detail" hidden></div>
+          <button id="retry-layers" hidden type="button">Retry unavailable layers</button>
+        </section>
+        <section>
+          <h2>Angular separation</h2>
+          <div class="actions">
+            <button id="measure" type="button" aria-pressed="false">Measure</button>
+            <button id="clear-ruler" type="button" hidden>Clear ruler</button>
+          </div>
+          <p id="measure-info" class="metadata" role="status">Choose two points to measure their distance on the sky.</p>
+        </section>
+        <p class="metadata" id="layer-credit">Approximate alignment · Survey cutouts from <a href="https://alasky.cds.unistra.fr/hips-image-services/hips2fits" target="_blank" rel="noopener noreferrer">CDS HiPS2FITS ↗</a></p>
+      </section>
       <section id="develop" hidden>
         <header><h2>Darkroom</h2><button type="button" id="reset-tone">Reset</button></header>
         <div class="compare-tools">
@@ -136,7 +187,7 @@
         </div>
       </section>
       <section id="field">
-        <p class="metadata" id="sky-hint" hidden>Click a galaxy to look it up in the catalog. Double-click to zoom.</p>
+        <p class="metadata" id="sky-hint" hidden>Click a galaxy for catalog details. Open Layers to compare surveys and measure distances.</p>
         <div id="highlights">
           <h2>Field highlights</h2>
           <div class="places" id="stops"></div>
