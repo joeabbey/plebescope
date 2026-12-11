@@ -38,7 +38,7 @@ The gold ring marks your click. The panel shows its ICRS right ascension and dec
 
 These are positional associations. A single search may include foreground and background galaxies, multiple records for a lens, or no cataloged source. Infrared sources can blend several objects visible in Roman. Zoom in before comparing positions.
 
-The two example calibrations in `public/sky.js` use the uncropped release images’ AVM spatial metadata and a tangent-plane projection. Coordinates are approximate. Uploaded JPEGs remain in pixel coordinates. A lookup sends the selected sky coordinates and radius to the catalog services. Images and notes stay local. Results are cached in memory for up to 15 minutes. Each service can be retried independently.
+The two example calibrations in `public/sky.js` use the uncropped release images’ AVM spatial metadata and a tangent-plane projection. Coordinates are approximate. Uploaded JPEGs remain in pixel coordinates. A lookup sends the selected sky coordinates and radius to the catalog services. Images and notes stay local. Results are cached in memory for up to 15 minutes. A dropped connection or temporary gateway error triggers one automatic retry for the affected catalog. If the local server is unreachable, start it again on the same port and select **Retry** without reloading the page.
 
 ## Preview diffraction spike reduction
 

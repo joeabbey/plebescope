@@ -41,6 +41,29 @@ function resultCard(row, source, select) {
   return card;
 }
 
+// Retry only idempotent catalog reads. An aborted selection must never start another lookup.
+export async function requestCatalog(request, url, signal, onRetry) {
+  try {
+    return await request(url, { signal });
+  } catch (error) {
+    if (signal.aborted || !(error instanceof TypeError || [502, 503, 504].includes(error.status))) throw error;
+    onRetry();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    signal.throwIfAborted();
+    return request(url, { signal });
+  }
+}
+
+export function catalogMessage(error, port) {
+  if (error instanceof TypeError) {
+    return 'Cannot reach Plebescope. Check that the local server is running on port ' + port + ', then retry.';
+  }
+  if (error.status === 404) return 'This server lacks catalog support. Restart Plebescope with the updated code.';
+  if (error.status === 400) return 'Select a point inside this Roman image.';
+  if (error.status === 429) return 'Too many searches. Wait a moment before retrying.';
+  return 'The catalog did not return a usable response. Try again shortly.';
+}
+
 export function createInspector(ui, { request, renderOverlays, switchPanel, goToFrame, currentFrame }) {
   let image, point, match, controller;
   const radius = ui['search-radius'];
@@ -79,18 +102,21 @@ export function createInspector(ui, { request, renderOverlays, switchPanel, goTo
     list.replaceChildren(element('p', 'Searching…', 'metadata'));
     const params = new URLSearchParams({ source, x: point.x, y: point.y, radius: radius.value });
     try {
-      const { rows } = await request('/api/catalog/' + image.id + '?' + params, { signal });
+      const url = '/api/catalog/' + image.id + '?' + params;
+      const { rows } = await requestCatalog(request, url, signal, () => {
+        list.replaceChildren(element('p', 'Retrying once…', 'metadata'));
+      });
       if (signal.aborted) return;
       if (!rows.length) {
         list.replaceChildren(element('p', 'No entries within ' + radius.value + '″.', 'metadata'));
         return;
       }
       list.replaceChildren(...rows.map(row => resultCard(row, source, select)));
-    } catch {
+    } catch (error) {
       if (signal.aborted) return;
       const retry = element('button', 'Retry');
       retry.onclick = () => search(source, signal);
-      list.replaceChildren(element('p', 'Catalog unavailable.', 'metadata'), retry);
+      list.replaceChildren(element('p', catalogMessage(error, location.port), 'metadata'), retry);
     }
   }
 

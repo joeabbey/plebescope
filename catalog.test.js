@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skyAt, pixelAt, sexagesimal } from './public/sky.js';
+import { requestCatalog, catalogMessage } from './public/inspector.js';
 import { catalogQuery, parseCatalog } from './catalog.js';
 
 const roman = { id: 'roman', width: 31000, height: 21000 };
@@ -66,4 +67,38 @@ test('nearby objects stay separate, ordered by spherical offset with null fields
   assert.equal(infrared.w1, null);
   assert.equal(infrared.w2, 12.2);
   assert.throws(() => parseCatalog({ ...query, source: 'wise' }, '<VOTABLE>error</VOTABLE>'));
+});
+
+test('catalog reads recover once and keep local outages distinct from upstream failures', async () => {
+  const offline = new TypeError('Failed to fetch');
+  const upstream = Object.assign(new Error(), { status: 502 });
+  assert.match(catalogMessage(offline, '8885'), /local server.*8885/);
+  assert.doesNotMatch(catalogMessage(upstream, '8885'), /local server/);
+  await Promise.all([offline, upstream].map(async error => {
+    let attempts = 0;
+    let retries = 0;
+    const request = async () => {
+      if (++attempts === 1) throw error;
+      return { rows: [] };
+    };
+    const response = await requestCatalog(request, '/api/catalog/roman', new AbortController().signal, () => retries++);
+    assert.equal(attempts, 2);
+    assert.equal(retries, 1);
+    assert.deepEqual(response.rows, []);
+  }));
+});
+
+test('switching points cancels a pending retry and invalid searches never retry', async () => {
+  const controller = new AbortController();
+  const invalid = Object.assign(new Error(), { status: 400 });
+  await assert.rejects(requestCatalog(async () => { throw invalid; }, '/api/catalog/roman',
+    controller.signal, () => assert.fail('retried invalid query')), invalid);
+  let attempts = 0;
+  const request = async () => {
+    attempts++;
+    throw new TypeError('Failed to fetch');
+  };
+  await assert.rejects(requestCatalog(request, '/api/catalog/roman', controller.signal,
+    () => controller.abort()), { name: 'AbortError' });
+  assert.equal(attempts, 1);
 });
