@@ -13,11 +13,42 @@ npm ci
 npm start
 ```
 
-Open [Plebescope](http://127.0.0.1:8884). The example menu switches between Roman's **Abell 3128** and **Fornax A** fields. Choose a detection mode and select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
+Open [Plebescope](http://127.0.0.1:8884). The example menu switches between Roman's **Abell 3128** and **Fornax A** fields. Open **Detect**, choose a detection mode and select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
 
 Use **Open JPEG** to load your own image. Plebescope creates temporary zoom tiles and processes the JPEG on your computer. The bundled examples fetch public image tiles and JPEGs from NASA and STScI. The first full-resolution Fornax A scan downloads about 603 MB. Later scans reuse the prepared tiles during the same server session.
 
 The server listens on your computer's loopback interface. To use another port, run `PLEBESCOPE_PORT=8885 npm start`. Run `npm test` to check the detectors on simulated images.
+
+## Explore a field
+
+Select a thumbnail under **Explore** to fly to a highlight. Click or drag the minimap to move across the field. The X and Y readout shows the center in original image pixels from the top left. Use the map button to hide the minimap, **F** for focus mode and **Escape** to return.
+
+**Save current view** keeps the framing, name and notes in this browser for this site and port. Use the ••• menu to edit or delete a view. For local images, reopen the same JPEG to restore its bookmarks. The server hashes the upload as it streams in, so renaming the file is fine. Clearing site data removes saved views.
+
+For the Roman examples, **Copy link** captures the field and visible rectangle. The recipient needs a running copy of Plebescope at that address and port. A different screen shape can show extra sky around the rectangle. Links omit notes, uploads, scans and reduction settings.
+
+## Look up an object
+
+On **Abell 3128** or **Fornax A**, zoom in and click an object to open **Catalog**. Double-click to zoom, or use **Look up center** to search the center of the view. For example, choose the Fornax A highlight and click the bright nucleus of NGC 1316. While picking a star for spike reduction, a click selects the star instead.
+
+The gold ring marks your click. The panel shows its ICRS right ascension and declination in sexagesimal and decimal degrees. The lower-right readout always follows the view center. Choose a radius of 3, 10 or 30 arcseconds. Each catalog lists up to eight nearby entries in order of angular separation. Select an entry to mark its catalog position in mint. **Clear** removes both rings.
+
+- [SIMBAD](https://simbad.cfa.harvard.edu/simbad/) provides identifiers, classifications, redshifts, morphology, major axes and reference counts when available. Open the record for the bibliography.
+- [AllWISE](https://irsa.ipac.caltech.edu/Missions/wise.html) provides infrared source designations and W1 and W2 magnitudes through the NASA/IPAC Infrared Science Archive.
+
+These are positional associations. A single search may include foreground and background galaxies, multiple records for a lens, or no cataloged source. Infrared sources can blend several objects visible in Roman. Zoom in before comparing positions.
+
+The two example calibrations in `public/sky.js` use the uncropped release images’ AVM spatial metadata and a tangent-plane projection. Coordinates are approximate. Uploaded JPEGs remain in pixel coordinates. A lookup sends the selected sky coordinates and radius to the catalog services. Images and notes stay local. Results are cached in memory for up to 15 minutes. Each service can be retried independently.
+
+## Preview diffraction spike reduction
+
+Choose **Reduce spikes** and click the center of a bright star. On either Roman example, you can also choose **Try sample star**. Use **Show reduction** to toggle the preview. Press **Hold for original** or hold **Space** with the image focused to inspect the original until you release.
+
+**Spike radius** sets the requested reach in original image pixels, up to 2,400 px. **Spike intensity** controls how strongly detected rays are dimmed. **Glow softening** separately dims the estimated halo around the star and starts at 0%. Changes apply when you release a slider.
+
+For a smaller bright point, increase **Glow softening** and lower **Core radius**. The core radius sets how many original image pixels to protect around the center of the star, with a soft transition into the surrounding preview.
+
+The preview estimates the spike light by measuring the profile along each ray. For the halo it estimates brightness around the star. Subtracting those smooth estimates keeps more of the structure of objects crossed by rays. Long-range previews can use coarser tiles to build the estimates. Some diffraction can remain. Use the original pixels for measurements.
 
 ## Detection modes
 
