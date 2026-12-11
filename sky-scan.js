@@ -249,3 +249,26 @@ export function galaxyMergers(sources, image) {
   }
   return boxes(selectRegions(candidates, resultLimit, (a, b) => Math.min(a.radius, b.radius)), image, 'merger');
 }
+
+// Robust deviation from the population in this scan, with floors for ties
+// (notably radii, which are quantized to the sampled rings).
+export function anomalies(sources, image) {
+  if (sources.length < 8) return [];
+  const features = [
+    ['size', p => Math.log2(p.radius), 0.45],
+    ['asymmetry', p => p.asymmetry, 0.06],
+    ['surface brightness', p => Math.log2(1 + median([...p.signal])), 0.3],
+  ].map(([label, read, floor]) => {
+    const values = sources.map(read);
+    const mid = median(values);
+    const spread = Math.max(floor, 1.4826 * median(values.map(v => Math.abs(v - mid))));
+    return p => ({ label, deviation: Math.abs(read(p) - mid) / spread });
+  });
+  const outliers = sources.flatMap(p => {
+    const scores = features.map(measure => measure(p)).sort((a, b) => b.deviation - a.deviation);
+    if (scores[0].deviation < 2.5) return [];
+    return [{ ...p, radius: p.radius * 2, score: Math.hypot(...scores.map(s => s.deviation)),
+      detail: 'Unusual ' + scores[0].label }];
+  });
+  return boxes(selectRegions(outliers, resultLimit, (a, b) => Math.min(a.radius, b.radius)), image, 'outlier');
+}

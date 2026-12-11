@@ -12,6 +12,10 @@ export async function extractSpikePatch(image, point, readTile, { radius = defau
   const y = Math.max(0, centerY - radius);
   const width = Math.min(Math.ceil(image.width / scale), centerX + radius + 1) - x;
   const height = Math.min(Math.ceil(image.height / scale), centerY + radius + 1) - y;
+  return extractTileRegion(image, { x, y, width, height }, readTile, scale);
+}
+
+export async function extractTileRegion(image, { x, y, width, height }, readTile, scale = 1) {
   const { tileSize, overlap } = image;
   const level = Math.ceil(Math.log2(Math.max(image.width, image.height))) - Math.log2(scale);
   const rgb = Buffer.alloc(width * height * 3);

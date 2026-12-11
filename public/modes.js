@@ -19,6 +19,11 @@ export const modes = {
     help: 'Looks for close pairs with asymmetric light. Overlapping galaxies can look similar.',
     result: 'Merger candidate', score: 'Interaction score', scan: 'Looking for close, disturbed galaxy pairs…',
   },
+  anomalies: {
+    name: 'Anomalies', heading: 'Unusual sources', action: 'Find outliers',
+    help: 'Ranks unusual size, asymmetry and surface brightness among extended sources. Needs at least eight sources.',
+    result: 'Outlier', score: 'Outlier score', scan: 'Comparing source profiles…',
+  },
   supernovae: {
     name: 'Supernovae', heading: 'Transient candidates', action: 'Compare epochs',
     help: 'Use aligned JPEGs of the same field, filter, and similar sharpness. Brightenings need follow-up to identify their cause.',

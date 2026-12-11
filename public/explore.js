@@ -52,7 +52,7 @@ export function thumbnailTiles(image, bounds, size) {
   return tiles;
 }
 
-function drawThumbnail(canvas, image, bounds) {
+export function drawThumbnail(canvas, image, bounds) {
   const context = canvas.getContext('2d');
   for (const tile of thumbnailTiles(image, bounds, canvas.width)) {
     const source = new Image();
