@@ -12,6 +12,34 @@ export function orientation(degrees, snap = false) {
   return ((ticks % 3600 + 3600) % 3600) / 10;
 }
 
+// Coordinates are relative to the crosshair (or the center of the compass).
+// Inside the center circle a tiny movement could cause a half-turn. Pause
+// there and re-anchor on exit, even if a fast move skipped over the circle.
+export function rotationDrag(start, x, y, radius) {
+  const bearing = (a, b) => Math.atan2(a, -b) * 180 / Math.PI;
+  let anchor = Math.hypot(x, y) > radius ? bearing(x, y) : undefined;
+  let angle = start, previous = start;
+  return (nextX, nextY, snap) => {
+    const dx = nextX - x, dy = nextY - y;
+    const length2 = dx * dx + dy * dy;
+    const t = length2 ? Math.max(0, Math.min(1, -(x * dx + y * dy) / length2)) : 0;
+    const crossesCenter = Math.hypot(x + t * dx, y + t * dy) <= radius;
+    x = nextX;
+    y = nextY;
+    if (Math.hypot(x, y) <= radius) {
+      anchor = undefined;
+      return previous;
+    }
+    const pointer = bearing(x, y);
+    if (anchor === undefined || crossesCenter) {
+      anchor = pointer;
+      angle = previous;
+    }
+    previous = orientation(angle + pointer - anchor, snap);
+    return previous;
+  };
+}
+
 export function skyView(key, ra, dec, width, degrees = 0) {
   const angle = Math.round(clampAngle(width) * 1e6);
   const field = atlasField(key, ra, dec, Math.min(60, angle / 1e6));

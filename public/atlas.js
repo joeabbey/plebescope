@@ -1,5 +1,5 @@
 import { featured, surveys } from './atlas-fields.js';
-import { cameraAngle, clampAngle, orientation, restoreView, skyView, surveyFit, wideAngle } from './atlas-view.js';
+import { cameraAngle, clampAngle, orientation, restoreView, rotationDrag, skyView, surveyFit, wideAngle } from './atlas-view.js';
 import { fetchSurvey } from './atlas-network.js';
 import { skyAt } from './sky.js';
 import { storage } from './storage.js';
@@ -31,12 +31,6 @@ export function destination(text) {
 function compassControls(ui, current, rotate) {
   const windowEl = ui['sky-window'], button = ui['atlas-compass'];
   let drag, suppressClick = false;
-  function bearing(event) {
-    const rect = button.querySelector('svg').getBoundingClientRect();
-    const x = event.clientX - rect.left - rect.width / 2;
-    const y = event.clientY - rect.top - rect.height / 2;
-    return Math.hypot(x, y) > 5 ? Math.atan2(x, -y) * 180 / Math.PI : undefined;
-  }
   windowEl.addEventListener('pointerdown', event => {
     const dial = button.contains(event.target);
     const secondary = event.button === 2 || (event.button === 0 && event.ctrlKey);
@@ -44,31 +38,34 @@ function compassControls(ui, current, rotate) {
     event.preventDefault();
     event.stopPropagation();
     suppressClick = false;
-    drag = { dial, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      angle: current(), bearing: dial ? bearing(event) : undefined };
-    (dial ? button : windowEl).setPointerCapture(event.pointerId);
+    const target = dial ? button : windowEl;
+    const rect = (dial ? button.querySelector('svg') : windowEl).getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    drag = { dial, target, cx, cy, pointer: event.pointerId, held: event.button === 2 ? 2 : 1,
+      x: event.clientX, y: event.clientY,
+      turn: rotationDrag(current(), event.clientX - cx, event.clientY - cy, dial ? 5 : 16) };
+    target.setPointerCapture(event.pointerId);
     windowEl.classList.add('rotating');
   }, true);
   windowEl.addEventListener('pointermove', event => {
     if (!drag || drag.pointer !== event.pointerId) return;
-    const dx = event.clientX - drag.x;
-    if (!drag.moved && Math.hypot(dx, event.clientY - drag.y) < 3) return;
+    if (!(event.buttons & drag.held)) return finish();
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 3) return;
     drag.moved = true;
-    let degrees = drag.angle + dx / 2;
-    if (drag.dial) {
-      suppressClick = true;
-      const next = bearing(event);
-      if (next === undefined) return;
-      degrees = drag.bearing === undefined ? next : drag.angle + next - drag.bearing;
-    }
-    rotate(orientation(degrees, event.shiftKey));
+    if (drag.dial) suppressClick = true;
+    const degrees = drag.turn(event.clientX - drag.cx, event.clientY - drag.cy, event.shiftKey);
+    if (degrees !== current()) rotate(degrees);
   });
   function finish(event) {
-    if (!drag || event.pointerId !== drag.pointer) return;
+    if (!drag || (event?.pointerId !== undefined && event.pointerId !== drag.pointer)) return;
+    const { target, pointer } = drag;
     drag = undefined;
+    if (target.hasPointerCapture(pointer)) target.releasePointerCapture(pointer);
     windowEl.classList.remove('rotating');
   }
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) windowEl.addEventListener(name, finish);
+  window.addEventListener('blur', finish);
+  ui.atlas.addEventListener('close', finish);
   windowEl.addEventListener('contextmenu', event => event.preventDefault(), true);
   button.onclick = event => {
     if (!suppressClick || event.detail === 0) rotate(0);
@@ -90,7 +87,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   const dialog = ui.atlas, survey = ui.survey, status = ui['atlas-status'];
   const preview = ui['atlas-preview'];
   const savedKey = 'atlas.views.v1';
-  const controlsHint = 'Drag to pan. Right-drag or twist to rotate. Shift snaps to 15°. Press N for north up.';
+  const controlsHint = 'Drag to pan. Right-drag around the crosshair or twist to rotate. Shift snaps to 15°. Press N for north up.';
   let map, field, initializing, fallback = false, timer, saved = [], search = 0;
   try {
     const data = JSON.parse(storage.getItem(savedKey));

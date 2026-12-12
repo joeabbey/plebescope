@@ -6,7 +6,7 @@ import { atlasField, decodeAtlas, featured, surveys } from './public/atlas-field
 import { coordinates, destination } from './public/atlas.js';
 import { pixelAt, skyAt } from './public/sky.js';
 import { validTile, openImagery } from './imagery.js';
-import { cameraAngle, orientation, restoreView, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
+import { cameraAngle, orientation, restoreView, rotationDrag, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
 import { fetchSurvey, isSurveyResource } from './public/atlas-network.js';
 import { surveyQuery } from './survey.js';
 
@@ -164,4 +164,37 @@ test('Fit survey allows room for rotated corners and preserves north direction',
   assert.ok(Math.abs(fit(45).angle - Math.SQRT2 * fit(0).angle) < 1e-6);
   assert.equal(fit(90).angle, fit(0).angle);
   assert.equal(surveyFit(skyView('dss', 10, 20, 50, 300), 1).rotation, 300);
+});
+
+test('drag follows the pointer angle at any radius and holds still on radial movement', () => {
+  for (const radius of [45, 240, 390]) {
+    const turn = rotationDrag(0, 0, -radius, 16);
+    for (const degrees of [30, 60, 90, 150, 180, 210, 270, 330, 0]) {
+      const radians = degrees * Math.PI / 180;
+      assert.equal(turn(radius * Math.sin(radians), -radius * Math.cos(radians)), degrees);
+    }
+    assert.equal(turn(radius, 0), 90);
+    assert.equal(turn(390, 0), 90);
+    assert.equal(turn(390, 0), 90);
+  }
+});
+
+test('rotation pauses at the crosshair and resumes without flipping across it', () => {
+  const turn = rotationDrag(17, -200, 0, 16);
+  assert.equal(turn(-1, 1), 17);
+  assert.equal(turn(90, 0), 17);
+  assert.equal(turn(0, 90), 107);
+  assert.equal(turn(0, -90), 107);
+  assert.equal(turn(90, 0), 197);
+  const fromCenter = rotationDrag(42, 0, 0, 16);
+  assert.equal(fromCenter(60, 0), 42);
+  assert.equal(fromCenter(0, -60), 312);
+});
+
+test('angular drag preserves grab offset, snaps on Shift and wraps through north', () => {
+  const turn = rotationDrag(350, 40, 0, 5);
+  assert.equal(turn(40, 40), 35);
+  assert.equal(turn(40, 40, true), 30);
+  assert.equal(turn(40, 40, false), 35);
+  assert.equal(turn(40, 0), 350);
 });
