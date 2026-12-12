@@ -21,10 +21,10 @@ export function fieldStops(image) {
     const y = target.y + (target.height ?? 0) / 2 - width / 2;
     stops.push({ name, notes, frame: encodeFrame({ x, y, width, height: width }) });
   }
-  if (image.id === 'fornax') add('Fornax A', 'Click the bright core to inspect NGC 1316.', { x: 14155, y: 9128 }, 3100);
+  for (const [name, notes, x, y, size] of image.stops ?? []) add(name, notes, { x, y }, size);
   add('Gravitational lens', 'Look for the blue arc around the bright galaxy.', image.reference);
   add('Interacting pair', 'Follow the faint tails between the galaxies.', image.interactingPair);
-  add('Diffraction spikes', 'Inspect the rays around a bright star.', image.spikeExample, image.id === 'roman' ? 1800 : 360);
+  add('Diffraction spikes', 'Inspect the rays around a bright star.', image.spikeExample, image.spikeSize ?? 360);
   return stops;
 }
 
@@ -184,7 +184,7 @@ export function createExplorer(ui, getFrame, goTo, getLink) {
     ui.stops.replaceChildren(...fieldStops(image).map(place => row(place, false)));
     ui['saved-info'].textContent = image.credit
       ? 'Views and notes stay in this browser. Links include only the field and framing.'
-      : 'Reopen the same JPEG in this browser to see your saved views and notes.';
+      : 'Reopen the same image in this browser to see your saved views and notes.';
     key = 'plebescope.views.v1.' + (image.fingerprint ?? image.id);
     loadSaved();
   };

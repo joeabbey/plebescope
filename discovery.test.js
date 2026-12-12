@@ -94,7 +94,7 @@ test('anomalies require a comparison population and explain the strongest deviat
   assert.equal(result[0].x + result[0].width / 2, sources[1].x);
 });
 
-test('regional galaxy scan joins overlapping JPEG tiles and returns original coordinates', { timeout: 15000 }, async t => {
+async function startViewer(t) {
   const server = spawn(process.execPath, ['server.js'], {
     cwd: new URL('.', import.meta.url), env: { ...process.env, PLEBESCOPE_PORT: '0' },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -106,7 +106,38 @@ test('regional galaxy scan joins overlapping JPEG tiles and returns original coo
     await closed;
   });
   const [message] = await once(server.stdout, 'data', { signal: t.signal });
-  const base = message.toString().trim().split(' ').at(-1);
+  return message.toString().trim().split(' ').at(-1);
+}
+
+test('large mosaics open without a full download and reject whole-field scans', { timeout: 15000 }, async t => {
+  const base = await startViewer(t);
+  for (const id of ['galactic-center', 'orion', 'carina', 'lmc']) {
+    const field = await (await fetch(base + '/api/' + id)).json();
+    assert.equal(field.id, id);
+    assert.equal(field.file, undefined);
+    const scan = await fetch(base + '/api/scan/' + id + '?mode=lenses', { method: 'POST' });
+    assert.equal(scan.status, 400);
+    assert.match((await scan.json()).error, /regional/);
+  }
+  assert.equal((await fetch(base + '/api/survey/orion?band=paired&box=0,0,200,200')).status, 400);
+  assert.equal((await fetch(base + '/api/catalog/unknown?source=simbad')).status, 404);
+});
+
+test('uploaded PNG images produce local zoom tiles without a sky calibration', { timeout: 15000 }, async t => {
+  const base = await startViewer(t);
+  const body = await sharp({ create: { width: 267, height: 251, channels: 4, background: '#885522dd' } }).png().toBuffer();
+  const response = await fetch(base + '/api/image', { method: 'POST', body, headers: { 'Content-Type': 'image/png' } });
+  assert.equal(response.status, 200);
+  const image = await response.json();
+  assert.equal(image.sky, undefined);
+  const tile = await fetch(base + image.tiles + '9/0_0.jpeg');
+  assert.equal(tile.status, 200);
+  const { width, height } = await sharp(Buffer.from(await tile.arrayBuffer())).metadata();
+  assert.deepEqual([width, height], [267, 251]);
+});
+
+test('regional galaxy scan joins overlapping JPEG tiles and returns original coordinates', { timeout: 15000 }, async t => {
+  const base = await startViewer(t);
   const width = 1200, height = 800;
   const pixels = Buffer.alloc(width * height, 8);
   for (let y = 400; y < 500; y++) {

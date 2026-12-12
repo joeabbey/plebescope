@@ -205,7 +205,7 @@ export function createDarkroom(ui, viewer, changed) {
   function setSurvey(name) {
     survey = name;
     ui.viewer.classList.toggle('comparing', Boolean(survey));
-    ui['wipe-left'].textContent = survey ? 'Roman' : 'Original';
+    ui['wipe-left'].textContent = survey ? ui.band.dataset.telescope : 'Original';
     ui['wipe-right'].textContent = survey || 'Adjusted';
     divider(split);
     changed();

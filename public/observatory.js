@@ -1,3 +1,4 @@
+import { fields } from './fields.js';
 import { calibration, measure, pixelAt, skyAt } from './sky.js';
 import { clipFrame } from './discovery.js';
 import { resultCard } from './inspector.js';
@@ -258,7 +259,9 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
       windowEl.hidden = false;
       darkroom.setSurvey(ui.band.selectedOptions[0].dataset.label);
       draw();
-      bandInfo.textContent = 'Drag the divider or turn off Split view to blend. Press and hold for the original Roman image.';
+      bandInfo.textContent = ui.band.value === 'paired'
+        ? 'Aligned with Gaia stars. Outside the overlap the original image shows through.'
+        : 'Drag the divider or turn off Split view to blend. Hold Space for the original.';
     } finally {
       if (cutout?.img !== img) URL.revokeObjectURL(img.src);
     }
@@ -276,7 +279,7 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
     const { signal } = controller;
     jobs.set(id, { url, controller });
     const status = band ? bandInfo : ui['count-' + id];
-    status.textContent = band ? 'Aligning survey to Roman…' : 'Searching…';
+    status.textContent = band ? (ui.band.value === 'paired' ? 'Preparing aligned telescope image…' : 'Aligning survey…') : 'Searching…';
     try {
       if (band) await loadBand(url, box, signal);
       else {
@@ -287,10 +290,10 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
       if (signal.aborted) return;
       clearLayer(id);
       if (error.message === 'empty') {
-        status.textContent = 'No survey detail here. Try a wider area or another band.';
+        status.textContent = ui.band.value === 'paired' ? 'No overlap here. Zoom out or return to the cluster core.' : 'No survey detail here. Try a wider area or another band.';
       } else {
         failed.add(id);
-        status.textContent = band ? 'Survey unavailable. Roman is still visible.' : 'Unavailable';
+        status.textContent = band ? 'Comparison unavailable. Original image is still visible.' : 'Unavailable';
       }
     } finally {
       updateBadge();
@@ -366,6 +369,15 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
       image = undefined;
       reset();
       image = calibration(next) && next;
+      ui.band.dataset.telescope = next.telescope ?? '';
+      ui.band.querySelector('option[value="paired"]')?.remove();
+      if (image?.paired) {
+        const other = fields.get(image.paired);
+        const label = other.telescope === 'Hubble' ? 'Hubble composite' : 'Webb NIRCam';
+        const option = new Option(label + ' · ' + other.mb + ' MB on first open', 'paired');
+        option.dataset.label = label;
+        ui.band.options[0].after(option);
+      }
       ui.layers.hidden = !image;
       if (!image && !ui.observatory.hidden) switchPanel('explore');
     },

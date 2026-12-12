@@ -9,7 +9,7 @@ const surveys = {
   galex: 'CDS/P/GALEXGR6/AIS/color',
 };
 
-// Preserve the Roman tangent point and both CD axes. FITS pixels are
+// Preserve the field’s tangent point and both CD axes. FITS pixels are
 // one-based, bottom-up centers. The browser frame uses top-left edges.
 export function cutoutWcs(image, box) {
   const { pixel, center, cd } = calibration(image);

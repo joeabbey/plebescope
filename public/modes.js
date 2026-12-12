@@ -26,7 +26,7 @@ export const modes = {
   },
   supernovae: {
     name: 'Supernovae', heading: 'Transient candidates', action: 'Compare epochs',
-    help: 'Use aligned JPEGs of the same field, filter, and similar sharpness. Brightenings need follow-up to identify their cause.',
+    help: 'Use aligned images of the same field, filter, and similar sharpness. Brightenings need follow-up to identify their cause.',
     result: 'Transient candidate', score: 'Residual score', scan: 'Comparing the two exposures…',
   },
 };
