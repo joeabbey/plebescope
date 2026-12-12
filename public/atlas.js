@@ -1,9 +1,9 @@
-import { atlasField, decodeAtlas, featured, surveys } from './atlas-fields.js';
-import { resolveField } from './fields.js';
+import { featured, surveys } from './atlas-fields.js';
+import { cameraAngle, clampAngle, restoreView, skyView, surveyFit, wideAngle } from './atlas-view.js';
+import { fetchSurvey } from './atlas-network.js';
 import { skyAt } from './sky.js';
 import { storage } from './storage.js';
 
-const bounded = n => Math.max(0.001, Math.min(60, n));
 const compact = text => text.toLowerCase().replace(/[\s’']/g, '');
 
 export function coordinates(text) {
@@ -33,7 +33,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   let map, field, initializing, fallback = false, timer, saved = [], search = 0;
   try {
     const data = JSON.parse(storage.getItem(savedKey));
-    if (Array.isArray(data)) saved = data.filter(id => decodeAtlas(id)).slice(0, 30);
+    if (Array.isArray(data)) saved = data.filter(id => restoreView(id)).slice(0, 30);
   } catch {}
   for (const [key, source] of Object.entries(surveys)) {
     survey.add(new Option(source.label, key));
@@ -48,10 +48,10 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   function savedList() {
     ui['atlas-saved'].replaceChildren();
     for (const id of saved) {
-      const f = resolveField(id);
+      const f = restoreView(id);
       const row = document.createElement('div');
       const visit = document.createElement('button'), remove = document.createElement('button');
-      visit.textContent = f.telescope + ' · ' + f.name + ' · ' + f.fov + '°';
+      visit.textContent = f.telescope + ' · ' + f.name + ' · ' + f.angle + '°';
       visit.onclick = () => move(f);
       remove.textContent = '×';
       remove.setAttribute('aria-label', 'Remove ' + f.name);
@@ -65,6 +65,49 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     savedList();
     try { storage.setItem(savedKey, JSON.stringify(saved)); }
     catch { status.textContent = 'Saved in memory only. Browser storage unavailable.'; }
+  }
+  const progress = ui['atlas-loading'];
+  let pending = 0, progressTimer, failed, previewRequest, animation, layoutTimer;
+  function loading(state, code) {
+    if (state === 'start') {
+      if (!pending++) failed = false;
+      clearTimeout(progressTimer);
+      progress.removeAttribute('data-failed');
+      progress.textContent = 'Loading sky…';
+      progress.hidden = false;
+    } else if (state === 'end') {
+      pending = Math.max(0, pending - 1);
+      if (!pending) progressTimer = setTimeout(() => { progress.hidden = true; }, failed ? 6500 : 350);
+    } else if (state === 'retry') {
+      progress.textContent = code === 429 ? 'Survey busy · waiting to retry' : 'Retrying survey…';
+    } else {
+      failed = true;
+      progress.setAttribute('data-failed', '');
+      progress.textContent = code === 429 ? 'Survey rate limit reached' : 'Some imagery is unavailable';
+    }
+  }
+  navigator.serviceWorker?.addEventListener('message', event => {
+    if (event.data?.type === 'atlas-load') loading(event.data.state, event.data.code);
+  });
+  async function loadPreview(id) {
+    previewRequest?.abort();
+    previewRequest = new AbortController();
+    const { signal } = previewRequest;
+    loading('start');
+    try {
+      const response = await fetchSurvey(new Request('/preview/' + id, { signal }), code => loading('retry', code));
+      if (!response.ok) throw Error();
+      const blob = await response.blob();
+      if (signal.aborted) return;
+      URL.revokeObjectURL(preview.src);
+      preview.src = URL.createObjectURL(blob);
+      preview.hidden = false;
+    } catch {
+      if (!signal.aborted) {
+        preview.hidden = true;
+        status.textContent = 'No preview here. Try DSS2 or another target.';
+      }
+    } finally { loading('end'); }
   }
   let lastCoverage;
   async function checkCoverage(id) {
@@ -88,69 +131,126 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   }
   function display(next) {
     if (!next) return;
-    field = resolveField(next.id);
+    field = next.viewId ? next : restoreView(next.id);
+    if (fallback && field.angle > 60) field = restoreView(field.id);
     survey.value = field.atlas;
     const [ra, dec] = field.sky.center;
     ui['atlas-position'].textContent = 'RA ' + ra.toFixed(5) + '°   Dec ' + dec.toFixed(5) + '°';
-    ui['atlas-size'].textContent = field.fov + '° wide · 2,048 × 2,048 px square';
+    ui['atlas-size'].textContent = field.angle + '° wide · ' +
+      (field.angle > 60 ? 'Workspace takes the central 60°' : '2,048 × 2,048 px square');
+    ui['atlas-context'].hidden = fallback || field.atlas === 'dss';
+    ui['atlas-minus'].disabled = field.angle >= (fallback ? 60 : wideAngle);
+    ui['atlas-plus'].disabled = field.angle <= 0.001;
+    updateGrid();
     ui['atlas-credit'].href = field.releaseUrl;
     clearTimeout(timer);
-    ui.coverage.textContent = 'Checking survey coverage…';
+    if (!lastCoverage || lastCoverage.key !== '/api/atlas?ra=' + ra + '&dec=' + dec) {
+      ui.coverage.textContent = 'Checking survey coverage…';
+    }
     timer = setTimeout(() => {
       if (!dialog.open) return;
-      window.history.replaceState(null, '', '/?atlas=' + field.id);
+      window.history.replaceState(null, '', '/?atlas=' + field.viewId);
       checkCoverage(field.id);
     }, 650);
-    if (fallback) {
-      preview.hidden = false;
-      preview.src = '/preview/' + field.id;
-    }
+    if (fallback) loadPreview(field.id);
+  }
+  function updateGrid() {
+    const visible = ui['atlas-grid'].checked && field.angle >= 15;
+    if (map && map.getGridOptions().enabled !== visible) map.setCooGrid({ enabled: visible });
   }
   function readMap() {
-    if (!map || !dialog.open) return;
+    if (!map || !dialog.open || layoutTimer) return;
     const [ra, dec] = map.getRaDec();
     const width = map.getFoV()[0];
-    if (width > 60.00001 || width < 0.000999) map.setFoV(bounded(width));
-    const next = atlasField(survey.value, (ra + 360) % 360, dec, bounded(width));
-    if (next && field.id !== next.id) display(next);
+    const next = skyView(survey.value, (ra + 360) % 360, dec, clampAngle(width));
+    if (next && field.viewId !== next.viewId) display(next);
+  }
+  function setDetail() {
+    if (field.atlas === 'dss') map.removeImageLayer('detail');
+    else map.setOverlayImageLayer(surveys[field.atlas].url, 'detail');
+  }
+  function stopZoom() {
+    cancelAnimationFrame(animation);
+    animation = undefined;
+  }
+  function zoomTo(width) {
+    stopZoom();
+    const end = clampAngle(width);
+    if (!map || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      move(skyView(field.atlas, ...field.sky.center, end));
+      return;
+    }
+    const start = map.getFoV()[0], started = performance.now();
+    const duration = Math.min(1550, 180 + 110 * Math.abs(Math.log2(end / start)));
+    function step(now) {
+      const t = Math.min(1, Math.max(0, (now - started) / duration));
+      map.setFoV(cameraAngle(start, end, t));
+      if (t < 1) animation = requestAnimationFrame(step);
+      else { animation = undefined; readMap(); }
+    }
+    animation = requestAnimationFrame(step);
   }
   function move(next) {
     if (!next) return;
+    stopZoom();
     const changed = field?.atlas !== next.atlas;
     display(next);
     if (map) {
-      if (changed) map.setBaseImageLayer(surveys[next.atlas].url);
+      if (changed) setDetail();
       map.gotoRaDec(...next.sky.center);
-      map.setFoV(next.fov);
+      map.setFoV(next.angle ?? next.fov);
     }
   }
   async function open(id) {
     const { image, frame } = current();
     const center = frame && skyAt(image, { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 });
     const width = center && Math.hypot(image.sky.cd[0], image.sky.cd[2]) * Math.min(frame.width, image.width);
-    const next = decodeAtlas(id) ?? (center ? atlasField(image.atlas ?? 'dss', center.ra, center.dec, bounded(width)) : featured[0]);
+    const next = restoreView(id) ?? (center ? skyView(image.atlas ?? 'dss', center.ra, center.dec, clampAngle(width)) : featured[0]);
     dialog.showModal();
+    ui.target.value = '';
     savedList();
-    status.textContent = '';
+    status.textContent = fallback ? 'Preview mode. Click to recenter.' : 'Drag to pan. Scroll or pinch to zoom.';
     move(next);
     if (map || fallback || initializing) return;
     initializing = true;
     status.textContent = 'Loading Aladin Lite…';
     try {
+      // The map also works without a worker in browsers that disable it.
+      navigator.serviceWorker?.register('/atlas-worker.js', { type: 'module' })
+        .catch(() => console.warn('Survey retries are unavailable.'));
       const { default: A } = await import('/aladin.js');
       await A.init;
       if (!dialog.open) return;
       map = A.aladin('#atlas-map', {
-        survey: surveys[field.atlas].url, target: field.sky.center.join(' '), fov: field.fov,
+        survey: surveys.dss.url, target: field.sky.center.join(' '), fov: field.angle,
+        projection: 'TAN', backgroundColor: 'rgb(4, 8, 14)', showStatusBar: false,
+        gridOptions: { enabled: false, showLabels: false, color: '#a5e9ea', opacity: 0.26, thickness: 1 },
+        showZoomControl: false, showFov: false,
         cooFrame: 'equatorial', log: false, reticleColor: '#a5f1d0',
         showFrame: false, showCooLocation: false, showSettingsControl: false, showSelectionModeControl: false,
         showLayersControl: false, showProjectionControl: false, showShareControl: false, showCooGridControl: false,
         showFullscreenControl: false, showSimbadPointerControl: false, showColorPickerControl: false,
       });
+      map.setFoVRange(0.001, wideAngle);
+      if (field.atlas !== 'dss') setDetail();
+      map.on('stackChanged', ({ change, layer }) => {
+        if (change === 'added' && layer?.layer === 'detail' && field.atlas === 'dss') map.removeImageLayer('detail');
+      });
       map.gotoRaDec(...field.sky.center);
-      // The first canvas resize can adjust the initial scale.
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      map.setFoV(field.fov);
+      // Aladin resizes its drawing buffer asynchronously and preserves pixel
+      // scale. Preserve the requested angular width instead, including on reopen.
+      const restoreWidth = () => {
+        clearTimeout(layoutTimer);
+        layoutTimer = setTimeout(() => {
+          layoutTimer = undefined;
+          if (!dialog.open || animation) return;
+          map.setFoV(field.angle);
+          updateGrid();
+        }, 80);
+      };
+      restoreWidth();
+      new ResizeObserver(restoreWidth).observe(ui['atlas-map']);
+      updateGrid();
       map.on('positionChanged', readMap);
       map.on('zoomChanged', readMap);
       status.textContent = 'Drag to pan. Scroll or pinch to zoom.';
@@ -158,6 +258,8 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       console.warn('Using survey preview', error);
       map = undefined;
       fallback = true;
+      ui['grid-label'].hidden = ui['atlas-wide'].hidden = true;
+      ui['atlas-context'].hidden = true;
       ui['atlas-map'].hidden = true;
       display(field);
       status.textContent = 'Preview mode. Click to recenter. Enable WebGL 2 for continuous panning.';
@@ -167,9 +269,9 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   preview.onclick = e => {
     const box = preview.getBoundingClientRect();
     const p = skyAt(field, { x: field.width * (e.clientX - box.left) / box.width, y: field.height * (e.clientY - box.top) / box.height });
-    if (p) move(atlasField(field.atlas, p.ra, p.dec, field.fov));
+    if (p) move(skyView(field.atlas, p.ra, p.dec, field.fov));
   };
-  survey.onchange = () => move(atlasField(survey.value, ...field.sky.center, field.fov));
+  survey.onchange = () => move(skyView(survey.value, ...field.sky.center, field.angle));
   ui['atlas-search'].onsubmit = async e => {
     e.preventDefault();
     const text = ui.target.value.trim();
@@ -183,17 +285,18 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       const point = coordinates(text) ?? await request('/api/atlas?name=' + encodeURIComponent(text));
       if (serial !== search) return;
       if (point.missing) throw Error('Object not found. Try a catalog ID or decimal RA, Dec.');
-      move(atlasField(['dss', 'mass', 'wise'].includes(field.atlas) ? field.atlas : 'dss', point.ra, point.dec, field.fov));
+      move(skyView(['dss', 'mass', 'wise'].includes(field.atlas) ? field.atlas : 'dss', point.ra, point.dec, field.angle));
       status.textContent = '';
     } catch (error) { if (serial === search) status.textContent = error.message; }
   };
   ui['atlas-link'].onclick = async () => {
-    const link = new URL('/?atlas=' + field.id, location.origin);
+    const link = new URL('/?atlas=' + field.viewId, location.origin);
     try { await navigator.clipboard.writeText(link.href); status.textContent = 'Atlas link copied.'; }
     catch { status.textContent = link.href; }
   };
-  ui['atlas-save'].onclick = () => save([field.id, ...saved.filter(id => id !== field.id)].slice(0, 30));
+  ui['atlas-save'].onclick = () => save([field.viewId, ...saved.filter(id => id !== field.viewId)].slice(0, 30));
   ui['atlas-use'].onclick = async () => {
+    stopZoom();
     const selected = field.id;
     ui['atlas-use'].disabled = true;
     status.textContent = 'Preparing a calibrated cutout…';
@@ -202,10 +305,19 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       else status.textContent = ui.notice.textContent;
     } finally { ui['atlas-use'].disabled = false; }
   };
-  ui['atlas-minus'].onclick = () => move(atlasField(field.atlas, ...field.sky.center, bounded(field.fov * 2)));
-  ui['atlas-plus'].onclick = () => move(atlasField(field.atlas, ...field.sky.center, bounded(field.fov / 2)));
+  ui['atlas-grid'].onchange = updateGrid;
+  ui['atlas-minus'].onclick = () => zoomTo(field.angle * 2);
+  ui['atlas-plus'].onclick = () => zoomTo(field.angle / 2);
+  ui['atlas-wide'].onclick = () => zoomTo(wideAngle);
+  ui['atlas-fit'].onclick = () => {
+    const el = ui['sky-window'];
+    const fit = surveyFit(field, el.clientWidth / el.clientHeight);
+    if (map && fit.sky.center.every((x, i) => x === field.sky.center[i])) zoomTo(fit.angle);
+    else move(fit);
+  };
+  for (const event of ['wheel', 'pointerdown']) ui['sky-window'].addEventListener(event, stopZoom, { capture: true, passive: true });
   ui['atlas-close'].onclick = () => dialog.close();
-  dialog.onclose = () => { clearTimeout(timer); search++; restoreUrl(); };
+  dialog.onclose = () => { stopZoom(); previewRequest?.abort(); clearTimeout(timer); search++; restoreUrl(); };
   ui['atlas-open'].onclick = () => open();
   return open;
 }

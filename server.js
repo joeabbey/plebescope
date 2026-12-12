@@ -68,7 +68,7 @@ if (auth.enabled) setInterval(async () => {
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/aladin.js', ['node_modules/aladin-lite/dist/aladin.js', 'text/javascript']],
-  ...['atlas-fields', 'atlas', 'account', 'storage'].map(name => ['/' + name + '.js', ['public/' + name + '.js', 'text/javascript']]),
+  ...['atlas-fields', 'atlas-view', 'atlas-network', 'atlas-worker', 'atlas', 'account', 'storage'].map(name => ['/' + name + '.js', ['public/' + name + '.js', 'text/javascript']]),
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/fields.js', ['public/fields.js', 'text/javascript; charset=utf-8']],
   ['/library.js', ['public/library.js', 'text/javascript; charset=utf-8']],

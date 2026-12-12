@@ -6,6 +6,8 @@ import { atlasField, decodeAtlas, featured, surveys } from './public/atlas-field
 import { coordinates, destination } from './public/atlas.js';
 import { pixelAt, skyAt } from './public/sky.js';
 import { validTile, openImagery } from './imagery.js';
+import { cameraAngle, restoreView, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
+import { fetchSurvey, isSurveyResource } from './public/atlas-network.js';
 import { surveyQuery } from './survey.js';
 
 test('shared sky links have a bounded canonical form and use a fixed source registry', () => {
@@ -68,4 +70,60 @@ test('atlas tiles keep source pixels at maximum zoom, resize for overview and re
   const fake = { get: async () => ({ data: bytes }) };
   assert.equal((await atlasTile(fake, f, '11')).data, bytes);
   assert.equal((await sharp((await atlasTile(fake, f, '8')).data).metadata()).width, 256);
+});
+
+test('wide sky links preserve the camera while the science cutout stays bounded', () => {
+  const view = skyView('ring', 267.78109, 65.53079, 150);
+  assert.equal(view.angle, wideAngle);
+  assert.equal(view.fov, 60);
+  assert.equal(decodeAtlas(view.id).atlas, 'ring');
+  assert.equal(decodeAtlas(view.viewId), undefined);
+  assert.deepEqual(restoreView(view.viewId), view);
+  assert.equal(restoreView(featured[0].id).angle, featured[0].fov);
+  for (const suffix of ['~0', '~abc', '~100000000~1', '~120000000', '~60000000']) {
+    assert.equal(restoreView(view.id + suffix), undefined);
+  }
+});
+
+test('camera motion preserves the endpoints, is reversible and fits a nearby footprint', () => {
+  const steps = Array.from({ length: 101 }, (_, i) => cameraAngle(0.015, 110, i / 100));
+  assert.ok(Math.abs(steps[0] - 0.015) < 1e-9);
+  assert.ok(Math.abs(steps.at(-1) - 110) < 1e-9);
+  for (let i = 1; i <= 100; i++) {
+    assert.ok(steps[i] > steps[i - 1]);
+    assert.ok(Math.abs(steps[i] - cameraAngle(110, 0.015, 1 - i / 100)) < 1e-8);
+  }
+  const fit = surveyFit(skyView('ring', 268, 65, 100), 2);
+  assert.deepEqual(fit.sky.center, featured[0].sky.center);
+  assert.equal(fit.angle, 0.148);
+  for (const key of Object.keys(surveys)) assert.ok(surveyFit(skyView(key, 12, -25, 1), 1));
+});
+
+test('retry handling only matches registered HiPS assets', () => {
+  const root = surveys.ring.url;
+  assert.ok(isSurveyResource(root + '/Norder9/Dir650000/Npix655331.png'));
+  assert.ok(isSurveyResource(root + '/properties'));
+  for (const path of ['/auth/session', '/tiles/private/0/0_0.jpg', root + '/other', root + '-fake/properties',
+    'https://example.org/properties']) assert.equal(isSurveyResource(path), false);
+});
+
+test('survey backoff retries temporary failures and respects holes, cancellation and long waits', async () => {
+  const waits = [], notices = [];
+  let calls = 0;
+  const run = (send, request = {}) => fetchSurvey(request, code => notices.push(code), send, ms => waits.push(ms));
+  const success = await run(() => {
+    calls++;
+    if (calls === 1) throw new TypeError('offline');
+    if (calls === 2) return new Response(null, { status: 429, headers: { 'Retry-After': '7' } });
+    return new Response('ok');
+  });
+  assert.equal(success.status, 200);
+  assert.deepEqual(notices, [undefined, 429]);
+  assert.ok(waits[0] >= 600 && waits[1] >= 7000);
+  assert.equal((await run(() => new Response(null, { status: 404 }))).status, 404);
+  assert.equal((await run(() => new Response(null, { status: 503, headers: { 'Retry-After': '90' } }))).status, 503);
+  await assert.rejects(run(() => { throw new DOMException('cancelled', 'AbortError'); }), /cancelled/);
+  assert.equal(waits.length, 2);
+  assert.equal((await run(() => new Response(null, { status: 502 }))).status, 502);
+  assert.equal(waits.length, 4);
 });

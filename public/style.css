@@ -596,3 +596,21 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
   #atlas-search { margin-top: 0.6rem; }
   .topbar .actions button { font-size: 0.79rem; padding-inline: 0.45rem; }
 }
+#atlas-camera { margin-top: 0.45rem; }
+#atlas-camera button { color: var(--mint); }
+#grid-label:not([hidden]) { display: flex; align-items: center; font-size: 0.83rem; }
+#atlas-grid { width: auto; accent-color: var(--mint); }
+#atlas-loading, #atlas-context {
+  position: absolute; z-index: 5; pointer-events: none; background: #080f18dc;
+  color: #e4ecf5; font-size: 0.78rem; padding: 0.4rem 0.7rem; border-radius: 6px;
+}
+#atlas-loading { top: 12px; left: 12px; }
+#atlas-context { right: 12px; top: 12px; color: #bfd3dc; }
+#atlas-loading::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; background: var(--mint);
+  border-radius: 50%; margin-right: 7px; animation: loading-pulse 1s ease-in-out infinite alternate;
+}
+#atlas-loading[data-failed]::before { animation: none; background: #ffc588; }
+@keyframes loading-pulse { to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { #atlas-loading::before { animation: none; } }
+@media (max-width: 730px) { #atlas-context { top: auto; bottom: 10px; left: 10px; right: auto; } }

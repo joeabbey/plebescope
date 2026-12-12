@@ -280,13 +280,22 @@
       <output id="atlas-position"></output>
       <div class="atlas-row"><button id="atlas-minus" aria-label="Widen view">−</button><button id="atlas-plus" aria-label="Narrow view">+</button>
         <button id="atlas-save">Save</button><button id="atlas-link">Copy link</button></div>
+      <div class="atlas-row" id="atlas-camera">
+        <button id="atlas-fit" title="Frame the nearest featured area in this survey">Fit survey</button>
+        <button id="atlas-wide" title="Pull back to a 110° view">Wide sky</button>
+      </div>
+      <label id="grid-label"><input type="checkbox" id="atlas-grid" checked> Sky grid above 15°</label>
       <button id="atlas-use" class="primary">Open in workspace</button>
       <p class="metadata" id="atlas-size"></p>
       <p id="atlas-status" role="status"></p>
       <div id="atlas-saved"></div>
       <p class="metadata">Aladin Lite · CDS Strasbourg<br><a id="atlas-credit" target="_blank" rel="noopener noreferrer">Survey credits ↗</a></p>
     </div>
-    <div id="sky-window"><div id="atlas-map"></div><img id="atlas-preview" hidden alt="Survey preview"></div>
+    <div id="sky-window">
+      <div id="atlas-map"></div><img id="atlas-preview" hidden alt="Survey preview">
+      <div id="atlas-loading" role="status" hidden></div>
+      <div id="atlas-context" hidden>DSS2 optical background</div>
+    </div>
   </dialog>
   <dialog id="library" aria-labelledby="library-title">
     <header>
