@@ -8,12 +8,18 @@
     "test": "node --test"
   },
   "dependencies": {
+    "aladin-lite": "3.9.5",
+    "bs58": "6.0.0",
+    "ethers": "6.17.0",
     "openseadragon": "^5.0.0",
-    "sharp": "^0.34.0"
+    "sharp": "0.35.6"
   },
   "engines": {
     "node": ">=22"
   },
   "license": "MIT",
-  "description": "Explore large astronomy images and flag objects for visual review."
+  "description": "Explore large astronomy images and flag objects for visual review.",
+  "overrides": {
+    "ws": "^8.22.3"
+  }
 }

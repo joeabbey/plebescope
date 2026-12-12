@@ -1,5 +1,7 @@
 import { createLibrary } from './library.js';
-import { fields } from './fields.js';
+import { setupAccount } from './account.js';
+import { createAtlas } from './atlas.js';
+import { resolveField } from './fields.js';
 import { createObservatory } from './observatory.js';
 import { createDarkroom } from './darkroom.js';
 import { createArea, reviewKey, scanHistory, scanKey, ViewHistory, visibleBoxes } from './discovery.js';
@@ -9,6 +11,7 @@ import { createExplorer, drawThumbnail, decodeFrame, encodeFrame } from './explo
 import { modes } from './modes.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
+await setupAccount(ui);
 const zoomer = OpenSeadragon({
   id: 'viewer',
   showNavigationControl: false,
@@ -31,6 +34,7 @@ const requestedMode = initialParams.get('mode');
 let modeId = Object.hasOwn(modes, requestedMode) ? requestedMode : 'lenses';
 let openLibrary = initialParams.get('library') === '1';
 let pendingFrame = initialParams.get('view');
+const openAtlas = createAtlas(ui, request, loadExample, () => ({ image: activeImage, frame: ready && currentFrame() }), updateUrl);
 const rememberField = createLibrary(ui, loadExample);
 const showField = createExplorer(ui, currentFrame, goToFrame, () => viewLink().href);
 const inspector = createInspector(ui, { request, renderOverlays, switchPanel, goToFrame, currentFrame });
@@ -72,7 +76,7 @@ const spikeInputs = ['spike-radius', 'spike-intensity', 'spike-glow', 'spike-cor
 
 function controls() {
   ui.choose.disabled = busy;
-  ui.example.disabled = busy;
+  ui.example.disabled = ui['atlas-open'].disabled = busy;
   ui.mode.disabled = busy;
   ui['choose-reference'].disabled = busy || !ready || Boolean(activeImage?.credit);
   ui.scope.disabled = ui.draw.disabled = ui.runs.disabled = ui.revisit.disabled = busy || !ready;
@@ -102,6 +106,7 @@ async function request(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
   if (!response.ok) {
+    if (response.status === 401) location.reload();
     const error = new Error(data.error || 'The request failed.');
     error.status = response.status;
     throw error;
@@ -327,6 +332,7 @@ function viewLink() {
 }
 
 function updateUrl() {
+  if (ui.atlas.open) return;
   const url = viewLink();
   if (!ui.detection.hidden) url.searchParams.set('mode', modeId);
   if (url.href !== location.href) window.history.replaceState(null, '', url);
@@ -423,9 +429,10 @@ async function loadExample(id) {
   busy = true;
   controls();
   try {
-    const field = fields.get(id);
+    const field = resolveField(id);
     ui.notice.textContent = field.mb ? 'Preparing ' + field.telescope + ' tiles · First download ' + field.mb + ' MB…' : 'Opening field…';
     showImage(await request(`/api/${id}`));
+    return true;
   } catch (error) {
     pendingFrame = undefined;
     ui.notice.textContent = error.message + ' Choose the image again to retry.';
@@ -604,7 +611,7 @@ ui.peek.onpointerdown = event => {
 ui.peek.onlostpointercapture = () => peek(false);
 window.addEventListener('blur', () => peek(false));
 window.addEventListener('keydown', event => {
-  if (ui.library.open) return;
+  if (ui.library.open || ui.atlas.open || ui.signin.open) return;
   if (event.key === 'Escape') observatory.cancelMeasure();
   if (ui.editor.open || event.ctrlKey || event.altKey || event.metaKey ||
       event.target.closest('input, textarea, select')) return;
@@ -703,7 +710,8 @@ ui.scan.addEventListener('click', async () => {
 switchPanel(Object.hasOwn(modes, requestedMode) ? 'detect' : 'explore');
 showMode();
 const requested = initialParams.get('image');
-loadExample(fields.has(requested) ? requested : 'roman');
+loadExample(resolveField(requested) ? requested : 'roman');
+if (initialParams.has('atlas')) openAtlas(initialParams.get('atlas'));
 
 ui.back.onclick = () => navigate(-1);
 ui.forward.onclick = () => navigate(1);

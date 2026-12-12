@@ -1,19 +1,17 @@
+import { surveys as atlas } from './public/atlas-fields.js';
 import sharp from 'sharp';
 import { calibration, skyBox } from './public/sky.js';
 
 const surveys = {
+  ...Object.fromEntries(Object.entries(atlas).map(([key, survey]) => [key, survey.hips])),
   des: 'CDS/P/DES-DR2/Color',
-  dss: 'CDS/P/DSS2/color',
-  mass: 'CDS/P/2MASS/color',
-  wise: 'CDS/P/allWISE/color',
-  galex: 'CDS/P/GALEXGR6/AIS/color',
 };
 
 // Preserve the field’s tangent point and both CD axes. FITS pixels are
 // one-based, bottom-up centers. The browser frame uses top-left edges.
-export function cutoutWcs(image, box) {
+export function cutoutWcs(image, box, limit = 1280) {
   const { pixel, center, cd } = calibration(image);
-  const scale = Math.max(1, box.width / 1280, box.height / 1280);
+  const scale = Math.max(1, box.width / limit, box.height / limit);
   const width = Math.max(1, Math.round(box.width / scale));
   const height = Math.max(1, Math.round(box.height / scale));
   const sx = box.width / width, sy = box.height / height;

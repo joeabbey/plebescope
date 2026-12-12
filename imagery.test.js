@@ -126,7 +126,8 @@ test('SIGTERM finishes a real regional scan, rejects new work, and then exits', 
     };
   `;
   const child = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), 'server.js'], {
-    cwd: new URL('.', import.meta.url), env: { ...process.env, PLEBESCOPE_PORT: '0', PLEBESCOPE_CACHE_DIR: '' },
+    cwd: new URL('.', import.meta.url), env: { ...process.env, PLEBESCOPE_AUTH: 'local',
+      PLEBESCOPE_ORIGIN: '', PLEBESCOPE_SESSION_DB: '', PLEBESCOPE_PORT: '0', PLEBESCOPE_CACHE_DIR: '' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });

@@ -8,13 +8,14 @@ import { fields } from './public/fields.js';
 import { filterLibrary, readRecent } from './public/library.js';
 import { calibration, pixelAt, skyAt } from './public/sky.js';
 
-test('all nine fields have a tile source, a calibration and reachable highlights', () => {
-  assert.equal(fields.size, 9);
+test('release and survey fields have a tile source, a calibration and reachable highlights', () => {
+  assert.equal([...fields.values()].filter(field => !field.atlas).length, 9);
+  assert.equal(fields.size, 59);
   for (const field of fields.values()) {
     assert.ok(calibration(field));
-    assert.ok(field.source || (field.file && field.preview && field.mb));
+    assert.ok(field.atlas || field.source || (field.file && field.preview && field.mb));
     assert.equal(field.tiles, '/tiles/' + field.id + '/');
-    assert.equal(new URL(field.releaseUrl).hostname, 'science.nasa.gov');
+    assert.equal(new URL(field.releaseUrl).hostname, field.atlas ? 'alasky.cds.unistra.fr' : 'science.nasa.gov');
     const stops = fieldStops(field);
     assert.ok(stops.length);
     for (const { frame } of stops) {
@@ -28,7 +29,9 @@ test('filters combine, and Recent ignores duplicates, deleted sources and corrup
   const ids = (...args) => filterLibrary(...args).map(f => f.id);
   assert.deepEqual(ids('Roman', 'Nebulae'), ['orion', 'carina']);
   assert.deepEqual(ids('Webb', 'Star fields'), []);
-  assert.deepEqual(ids('All', 'Galaxy clusters'), ['roman', 'smacs', 'webb-pandora', 'hubble-pandora']);
+  assert.deepEqual(ids('All', 'Galaxy clusters').filter(id => !id.startsWith('atlas-')), ['roman', 'smacs', 'webb-pandora', 'hubble-pandora']);
+  assert.deepEqual(filterLibrary('Euclid', 'Lensing', [], 'ngc6505').map(f => f.name), ['NGC 6505 · Einstein ring']);
+  assert.equal(filterLibrary('All', 'Galaxies', [], 'M 51')[0].name, 'Whirlpool Galaxy');
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   t.after(() => {
     if (prior) Object.defineProperty(globalThis, 'localStorage', prior);

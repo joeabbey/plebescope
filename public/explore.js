@@ -1,3 +1,4 @@
+import { storage } from './storage.js';
 // Frames are in original image pixels. Keep the whole rectangle on other screen shapes.
 export function encodeFrame({ x, y, width, height }) {
   return [x, y, width, height].map(n => Math.round(n * 100) / 100).join(',');
@@ -125,12 +126,12 @@ export function createExplorer(ui, getFrame, goTo, getLink) {
 
   function commit(next) {
     try {
-      if (localStorage.getItem(key) !== lastRead) {
+      if (storage.getItem(key) !== lastRead) {
         ui['editor-error'].textContent = 'Views changed in another tab. Cancel to load the latest views.';
         return;
       }
       const json = JSON.stringify(next);
-      localStorage.setItem(key, json);
+      storage.setItem(key, json);
       lastRead = json;
     } catch {
       ui['editor-error'].textContent = 'Unable to save. Check browser storage permissions and space.';
@@ -192,7 +193,7 @@ export function createExplorer(ui, getFrame, goTo, getLink) {
   function loadSaved() {
     saved = [];
     try {
-      lastRead = localStorage.getItem(key);
+      lastRead = storage.getItem(key);
       const data = JSON.parse(lastRead ?? '[]');
       saved = data.filter(p => typeof p?.name === 'string' && typeof p.notes === 'string' && decodeFrame(p.frame, image));
     } catch {
