@@ -1,5 +1,5 @@
 import { featured, surveys } from './atlas-fields.js';
-import { cameraAngle, clampAngle, restoreView, skyView, surveyFit, wideAngle } from './atlas-view.js';
+import { cameraAngle, clampAngle, orientation, restoreView, skyView, surveyFit, wideAngle } from './atlas-view.js';
 import { fetchSurvey } from './atlas-network.js';
 import { skyAt } from './sky.js';
 import { storage } from './storage.js';
@@ -26,10 +26,71 @@ export function destination(text) {
     (f.aliases.match(/(?:M|NGC|Abell)\s*\d+/g) ?? []).some(alias => compact(alias) === name));
 }
 
+// Capture only rotation gestures. Aladin continues to own left-drag panning,
+// pinch zoom and two-finger rotation on the sky itself.
+function compassControls(ui, current, rotate) {
+  const windowEl = ui['sky-window'], button = ui['atlas-compass'];
+  let drag, suppressClick = false;
+  function bearing(event) {
+    const rect = button.querySelector('svg').getBoundingClientRect();
+    const x = event.clientX - rect.left - rect.width / 2;
+    const y = event.clientY - rect.top - rect.height / 2;
+    return Math.hypot(x, y) > 5 ? Math.atan2(x, -y) * 180 / Math.PI : undefined;
+  }
+  windowEl.addEventListener('pointerdown', event => {
+    const dial = button.contains(event.target);
+    const secondary = event.button === 2 || (event.button === 0 && event.ctrlKey);
+    if (drag || (dial ? event.button !== 0 : !secondary)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    suppressClick = false;
+    drag = { dial, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+      angle: current(), bearing: dial ? bearing(event) : undefined };
+    (dial ? button : windowEl).setPointerCapture(event.pointerId);
+    windowEl.classList.add('rotating');
+  }, true);
+  windowEl.addEventListener('pointermove', event => {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    if (!drag.moved && Math.hypot(dx, event.clientY - drag.y) < 3) return;
+    drag.moved = true;
+    let degrees = drag.angle + dx / 2;
+    if (drag.dial) {
+      suppressClick = true;
+      const next = bearing(event);
+      if (next === undefined) return;
+      degrees = drag.bearing === undefined ? next : drag.angle + next - drag.bearing;
+    }
+    rotate(orientation(degrees, event.shiftKey));
+  });
+  function finish(event) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    drag = undefined;
+    windowEl.classList.remove('rotating');
+  }
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) windowEl.addEventListener(name, finish);
+  windowEl.addEventListener('contextmenu', event => event.preventDefault(), true);
+  button.onclick = event => {
+    if (!suppressClick || event.detail === 0) rotate(0);
+    suppressClick = false;
+  };
+  document.addEventListener('keydown', event => {
+    if (!ui.atlas.open || event.altKey || event.metaKey || event.ctrlKey || event.isComposing ||
+        event.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'n' || event.key === 'N') rotate(0);
+    else if (event.target === button && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      const direction = event.key === 'ArrowRight' ? 1 : -1;
+      rotate(orientation(current() + direction * (event.shiftKey ? 15 : 1), event.shiftKey));
+    } else return;
+    event.preventDefault();
+  });
+}
+
 export function createAtlas(ui, request, load, current, restoreUrl) {
   const dialog = ui.atlas, survey = ui.survey, status = ui['atlas-status'];
   const preview = ui['atlas-preview'];
   const savedKey = 'atlas.views.v1';
+  const controlsHint = 'Drag to pan. Right-drag or twist to rotate. Shift snaps to 15°. Press N for north up.';
   let map, field, initializing, fallback = false, timer, saved = [], search = 0;
   try {
     const data = JSON.parse(storage.getItem(savedKey));
@@ -51,7 +112,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       const f = restoreView(id);
       const row = document.createElement('div');
       const visit = document.createElement('button'), remove = document.createElement('button');
-      visit.textContent = f.telescope + ' · ' + f.name + ' · ' + f.angle + '°';
+      visit.textContent = f.telescope + ' · ' + f.name + ' · ' + f.angle + '°' + (f.rotation ? ' · N ' + f.rotation + '°' : '');
       visit.onclick = () => move(f);
       remove.textContent = '×';
       remove.setAttribute('aria-label', 'Remove ' + f.name);
@@ -129,10 +190,37 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       ui.coverage.textContent = 'Coverage unavailable. Try DSS2 for all-sky imagery.';
     }
   }
+  function drawCompass() {
+    const degrees = field.rotation;
+    ui['compass-dial'].setAttribute('transform', 'rotate(' + degrees + ' 36 36)');
+    ui['compass-north'].setAttribute('transform', 'rotate(' + -degrees + ' 36 12)');
+    ui['compass-east'].setAttribute('transform', 'rotate(' + -degrees + ' 12 36)');
+    ui['compass-angle'].textContent = degrees + '°';
+    ui['atlas-compass'].setAttribute('aria-description', 'North is ' + degrees + '° clockwise from up. Use arrow keys to rotate.');
+    if (fallback) preview.style.rotate = degrees + 'deg';
+  }
+  function saveUrl() {
+    window.history.replaceState(null, '', '/?atlas=' + field.viewId);
+  }
+  let urlTimer;
+  function syncRotation(degrees) {
+    if (!dialog.open || field.rotation === orientation(degrees)) return;
+    field = skyView(field.atlas, ...field.sky.center, field.angle, degrees);
+    drawCompass();
+    clearTimeout(urlTimer);
+    urlTimer = setTimeout(() => { if (dialog.open) saveUrl(); }, 120);
+  }
+  compassControls(ui, () => field.rotation, degrees => {
+    stopZoom();
+    // Aladin's positive direction is counterclockwise.
+    map?.setRotation(-degrees);
+    syncRotation(degrees);
+  });
   function display(next) {
     if (!next) return;
     field = next.viewId ? next : restoreView(next.id);
-    if (fallback && field.angle > 60) field = restoreView(field.id);
+    if (fallback && field.angle > 60) field = skyView(field.atlas, ...field.sky.center, 60, field.rotation);
+    drawCompass();
     survey.value = field.atlas;
     const [ra, dec] = field.sky.center;
     ui['atlas-position'].textContent = 'RA ' + ra.toFixed(5) + '°   Dec ' + dec.toFixed(5) + '°';
@@ -149,7 +237,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     }
     timer = setTimeout(() => {
       if (!dialog.open) return;
-      window.history.replaceState(null, '', '/?atlas=' + field.viewId);
+      saveUrl();
       checkCoverage(field.id);
     }, 650);
     if (fallback) loadPreview(field.id);
@@ -162,7 +250,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     if (!map || !dialog.open || layoutTimer) return;
     const [ra, dec] = map.getRaDec();
     const width = map.getFoV()[0];
-    const next = skyView(survey.value, (ra + 360) % 360, dec, clampAngle(width));
+    const next = skyView(survey.value, (ra + 360) % 360, dec, clampAngle(width), -map.getRotation());
     if (next && field.viewId !== next.viewId) display(next);
   }
   function setDetail() {
@@ -177,7 +265,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     stopZoom();
     const end = clampAngle(width);
     if (!map || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      move(skyView(field.atlas, ...field.sky.center, end));
+      move(skyView(field.atlas, ...field.sky.center, end, field.rotation));
       return;
     }
     const start = map.getFoV()[0], started = performance.now();
@@ -198,6 +286,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     if (map) {
       if (changed) setDetail();
       map.gotoRaDec(...next.sky.center);
+      map.setRotation(-(next.rotation ?? 0));
       map.setFoV(next.angle ?? next.fov);
     }
   }
@@ -209,7 +298,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     dialog.showModal();
     ui.target.value = '';
     savedList();
-    status.textContent = fallback ? 'Preview mode. Click to recenter.' : 'Drag to pan. Scroll or pinch to zoom.';
+    status.textContent = fallback ? 'Preview mode. Click to recenter.' : controlsHint;
     move(next);
     if (map || fallback || initializing) return;
     initializing = true;
@@ -237,6 +326,8 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
         if (change === 'added' && layer?.layer === 'detail' && field.atlas === 'dss') map.removeImageLayer('detail');
       });
       map.gotoRaDec(...field.sky.center);
+      map.setRotation(-field.rotation);
+      map.on('rotationChanged', degrees => syncRotation(-degrees));
       // Aladin resizes its drawing buffer asynchronously and preserves pixel
       // scale. Preserve the requested angular width instead, including on reopen.
       const restoreWidth = () => {
@@ -253,7 +344,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       updateGrid();
       map.on('positionChanged', readMap);
       map.on('zoomChanged', readMap);
-      status.textContent = 'Drag to pan. Scroll or pinch to zoom.';
+      status.textContent = controlsHint;
     } catch (error) {
       console.warn('Using survey preview', error);
       map = undefined;
@@ -267,11 +358,11 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   }
   preview.onerror = () => { status.textContent = 'No preview here. Try DSS2 or another target.'; };
   preview.onclick = e => {
-    const box = preview.getBoundingClientRect();
-    const p = skyAt(field, { x: field.width * (e.clientX - box.left) / box.width, y: field.height * (e.clientY - box.top) / box.height });
-    if (p) move(skyView(field.atlas, p.ra, p.dec, field.fov));
+    // offsetX/Y are in the unrotated element's own coordinates.
+    const p = skyAt(field, { x: field.width * e.offsetX / preview.clientWidth, y: field.height * e.offsetY / preview.clientHeight });
+    if (p) move(skyView(field.atlas, p.ra, p.dec, field.fov, field.rotation));
   };
-  survey.onchange = () => move(skyView(survey.value, ...field.sky.center, field.angle));
+  survey.onchange = () => move(skyView(survey.value, ...field.sky.center, field.angle, field.rotation));
   ui['atlas-search'].onsubmit = async e => {
     e.preventDefault();
     const text = ui.target.value.trim();
@@ -279,13 +370,13 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     const serial = ++search;
     const match = destination(text);
     status.textContent = '';
-    if (match) return move(match);
+    if (match) return move(skyView(match.atlas, ...match.sky.center, match.fov, field.rotation));
     try {
       status.textContent = 'Locating object…';
       const point = coordinates(text) ?? await request('/api/atlas?name=' + encodeURIComponent(text));
       if (serial !== search) return;
       if (point.missing) throw Error('Object not found. Try a catalog ID or decimal RA, Dec.');
-      move(skyView(['dss', 'mass', 'wise'].includes(field.atlas) ? field.atlas : 'dss', point.ra, point.dec, field.angle));
+      move(skyView(['dss', 'mass', 'wise'].includes(field.atlas) ? field.atlas : 'dss', point.ra, point.dec, field.angle, field.rotation));
       status.textContent = '';
     } catch (error) { if (serial === search) status.textContent = error.message; }
   };
@@ -317,7 +408,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   };
   for (const event of ['wheel', 'pointerdown']) ui['sky-window'].addEventListener(event, stopZoom, { capture: true, passive: true });
   ui['atlas-close'].onclick = () => dialog.close();
-  dialog.onclose = () => { stopZoom(); previewRequest?.abort(); clearTimeout(timer); search++; restoreUrl(); };
+  dialog.onclose = () => { stopZoom(); previewRequest?.abort(); clearTimeout(timer); clearTimeout(urlTimer); search++; restoreUrl(); };
   ui['atlas-open'].onclick = () => open();
   return open;
 }

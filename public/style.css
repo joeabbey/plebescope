@@ -586,7 +586,7 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 #atlas-status { overflow-wrap: anywhere; }
 #atlas-use { width: 100%; margin-top: 0.85rem; }
 #atlas-saved button:first-child { flex: 1; text-align: left; font-size: 0.8rem; }
-#sky-window { position: relative; display: grid; place-items: center; background: #03060a; min-height: 0; container-type: size; }
+#sky-window { position: relative; overflow: hidden; display: grid; place-items: center; background: #03060a; min-height: 0; container-type: size; }
 #atlas-map { position: absolute; inset: 0; width: 100%; height: 100%; }
 #atlas-preview { width: min(100cqw, 100cqh); aspect-ratio: 1; cursor: crosshair; }
 @media (max-width: 730px) {
@@ -605,7 +605,7 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
   color: #e4ecf5; font-size: 0.78rem; padding: 0.4rem 0.7rem; border-radius: 6px;
 }
 #atlas-loading { top: 12px; left: 12px; }
-#atlas-context { right: 12px; top: 12px; color: #bfd3dc; }
+#atlas-context { right: 12px; bottom: 58px; color: #bfd3dc; }
 #atlas-loading::before {
   content: ''; display: inline-block; width: 7px; height: 7px; background: var(--mint);
   border-radius: 50%; margin-right: 7px; animation: loading-pulse 1s ease-in-out infinite alternate;
@@ -614,3 +614,14 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 @keyframes loading-pulse { to { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { #atlas-loading::before { animation: none; } }
 @media (max-width: 730px) { #atlas-context { top: auto; bottom: 10px; left: 10px; right: auto; } }
+#atlas-compass {
+  position: absolute; z-index: 6; top: 12px; right: 12px;
+  display: grid; justify-items: center; gap: 3px;
+  padding: 0; border: none; border-radius: 50% 50% 12px 12px;
+  background: transparent; touch-action: none; user-select: none; cursor: grab;
+}
+#atlas-compass svg { width: clamp(60px, 10cqh, 78px); display: block; pointer-events: none; }
+#atlas-compass text { font: bold 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+#atlas-compass:hover circle:first-child, #atlas-compass:focus-visible circle:first-child { stroke: var(--mint); }
+#atlas-compass span { pointer-events: none; font-size: 0.75rem; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 8px; background: #07121aeb; }
+#atlas-compass:active, #sky-window.rotating { cursor: grabbing; }

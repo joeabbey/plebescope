@@ -6,7 +6,7 @@ import { atlasField, decodeAtlas, featured, surveys } from './public/atlas-field
 import { coordinates, destination } from './public/atlas.js';
 import { pixelAt, skyAt } from './public/sky.js';
 import { validTile, openImagery } from './imagery.js';
-import { cameraAngle, restoreView, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
+import { cameraAngle, orientation, restoreView, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
 import { fetchSurvey, isSurveyResource } from './public/atlas-network.js';
 import { surveyQuery } from './survey.js';
 
@@ -126,4 +126,42 @@ test('survey backoff retries temporary failures and respects holes, cancellation
   assert.equal(waits.length, 2);
   assert.equal((await run(() => new Response(null, { status: 502 }))).status, 502);
   assert.equal(waits.length, 4);
+});
+
+test('compass angles wrap and snap across north in either direction', () => {
+  assert.equal(orientation(360), 0);
+  assert.equal(orientation(-720.1), 359.9);
+  assert.equal(orientation(359.98), 0);
+  assert.equal(orientation(17.56), 17.6);
+  for (const [angle, snapped] of [[-8, 345], [353, 0], [7, 0], [8, 15], [380, 15], [-55, 300]]) {
+    assert.equal(orientation(angle, true), snapped);
+  }
+});
+
+test('Atlas rotation survives normal and wide links without changing science pixels', () => {
+  for (const width of [0.015, 60, 110]) {
+    const original = skyView('ring', 267.78109, 65.53079, width);
+    assert.equal(restoreView(original.viewId).rotation, 0);
+    assert.ok(!original.viewId.includes('~r'));
+    for (const angle of [0.1, 45, 90, 180, 359.9]) {
+      const rotated = skyView('ring', ...original.sky.center, width, angle);
+      assert.deepEqual(restoreView(rotated.viewId), rotated);
+      assert.equal(rotated.rotation, angle);
+      assert.equal(rotated.id, original.id);
+      assert.deepEqual(rotated.sky, original.sky);
+      assert.equal(atlasUrl(rotated, 2048), atlasUrl(original, 2048));
+    }
+    for (const suffix of ['~r0', '~r3600', '~r-1', '~r01', '~r1.2', '~r90~r90']) {
+      assert.equal(restoreView(original.viewId + suffix), undefined);
+    }
+  }
+  assert.equal(skyView('dss', 0, 0, 2, NaN), undefined);
+});
+
+test('Fit survey allows room for rotated corners and preserves north direction', () => {
+  const fit = degrees => surveyFit(skyView('ring', 267, 65, 1, degrees), 1.5);
+  assert.equal(fit(45).rotation, 45);
+  assert.ok(Math.abs(fit(45).angle - Math.SQRT2 * fit(0).angle) < 1e-6);
+  assert.equal(fit(90).angle, fit(0).angle);
+  assert.equal(surveyFit(skyView('dss', 10, 20, 50, 300), 1).rotation, 300);
 });
