@@ -475,7 +475,7 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 #sky-drawing .sky-pin:hover span, #sky-drawing .sky-pin:focus-visible span { color: white; }
 
 /* Image library */
-#example, .library-heading, .library-filters, #telescopes, .field-description strong {
+#example, .library-heading, .library-filters, .field-description strong {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -504,10 +504,6 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 #field-count { color: var(--muted); font-size: 0.8rem; }
 #library-close { margin-left: auto; width: 38px; padding: 0; font-size: 1.5rem; line-height: 1; }
 .library-filters { margin-top: 0.8rem; justify-content: space-between; flex-wrap: wrap; }
-#telescopes { gap: 2px; border-radius: 9px; padding: 3px; background: #0a1016; }
-#telescopes button { background: transparent; border: 0; color: var(--muted); min-height: 33px; }
-#telescopes button:hover { color: white; background: #202a32; }
-#telescopes button[aria-pressed=true] { background: #26473f; color: #baffde; }
 #field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(278px,100%), 1fr));
@@ -564,6 +560,75 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 #library-empty { text-align: center; padding: 0 1rem 2rem; }
 @media (max-width: 520px) {
   #telescopes, #category { width: 100%; }
-  #telescopes button { padding-inline: 2px; flex-grow: 1; font-size: 0.8rem; }
+
   #library > header { padding-block: 0.75rem; }
+}
+
+.topbar .actions { flex-wrap: wrap; }
+#atlas-open span, #atlas-credit { color: var(--mint); }
+#field-search { flex: 1 1 13rem; font-size: 0.875rem; padding-block: 0.48rem; }
+#library-more:not([hidden]) { display: block; margin: 0 auto 1.5rem; }
+#login-close, #atlas-close { margin-left: auto; font-size: 1.3rem; }
+#login-info, #login-status, #atlas-status { color: var(--muted); font-size: 0.88rem; margin-block: 0.85rem; }
+#login-options, #atlas-saved { display: grid; gap: 0.5rem; }
+#atlas {
+  width: 96vw; height: 93dvh; max-width: 96vw; max-height: 96dvh;
+  padding: 0; overscroll-behavior: contain;
+}
+#atlas[open] { display: grid; grid-template-columns: 310px minmax(0, 1fr); grid-template-rows: 100%; }
+.atlas-controls { padding: 1.25rem; overflow-y: auto; border-right: 1px solid var(--border); }
+.atlas-controls .metadata { margin: 0.5rem 0 1rem; white-space: normal; }
+#atlas-search, .atlas-row, #atlas-saved > div { display: flex; gap: 0.4rem; }
+#atlas-search { margin-top: 1.25rem; }
+#atlas-search input, .atlas-controls select { min-width: 0; width: 100%; font-size: 0.875rem; }
+.atlas-row button { flex: 1 0 auto; padding-inline: 0.55rem; }
+#atlas-position { display: block; font-size: 0.86rem; color: var(--mint); font-variant-numeric: tabular-nums; margin-block: 1rem; }
+#atlas-status { overflow-wrap: anywhere; }
+#atlas-use { width: 100%; margin-top: 0.85rem; }
+#atlas-saved button:first-child { flex: 1; text-align: left; font-size: 0.8rem; }
+#sky-window { position: relative; overflow: hidden; display: grid; place-items: center; background: #03060a; min-height: 0; container-type: size; }
+#atlas-map { position: absolute; inset: 0; width: 100%; height: 100%; }
+#atlas-preview { width: min(100cqw, 100cqh); aspect-ratio: 1; cursor: crosshair; }
+@media (max-width: 730px) {
+  #atlas[open] { grid-template-columns: 100%; grid-template-rows: 48% 52%; }
+  #sky-window { grid-row: 1; }
+  .atlas-controls { padding: 0.75rem; }
+  #atlas-search { margin-top: 0.6rem; }
+  .topbar .actions button { font-size: 0.79rem; padding-inline: 0.45rem; }
+}
+#atlas-camera { margin-top: 0.45rem; }
+#atlas-camera button { color: var(--mint); }
+#grid-label:not([hidden]) { display: flex; align-items: center; font-size: 0.83rem; }
+#atlas-grid { width: auto; accent-color: var(--mint); }
+#atlas-loading, #atlas-context {
+  position: absolute; z-index: 5; pointer-events: none; background: #080f18dc;
+  color: #e4ecf5; font-size: 0.78rem; padding: 0.4rem 0.7rem; border-radius: 6px;
+}
+#atlas-loading { top: 12px; left: 12px; }
+#atlas-context { right: 12px; bottom: 58px; color: #bfd3dc; }
+#atlas-loading::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; background: var(--mint);
+  border-radius: 50%; margin-right: 7px; animation: loading-pulse 1s ease-in-out infinite alternate;
+}
+#atlas-loading[data-failed]::before { animation: none; background: #ffc588; }
+@keyframes loading-pulse { to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { #atlas-loading::before { animation: none; } }
+@media (max-width: 730px) { #atlas-context { top: auto; bottom: 10px; left: 10px; right: auto; } }
+#atlas-compass {
+  position: absolute; z-index: 6; top: 12px; right: 12px;
+  display: grid; justify-items: center; gap: 3px;
+  padding: 0; border: none; border-radius: 50% 50% 12px 12px;
+  background: transparent; touch-action: none; user-select: none; cursor: grab;
+}
+#atlas-compass svg { width: clamp(60px, 10cqh, 78px); display: block; pointer-events: none; }
+#atlas-compass text { font: bold 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+#atlas-compass:hover circle:first-child, #atlas-compass:focus-visible circle:first-child { stroke: var(--mint); }
+#atlas-compass span { pointer-events: none; font-size: 0.75rem; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 8px; background: #07121aeb; }
+#atlas-compass:active { cursor: grabbing; }
+#sky-window.atlas-orbiting { cursor: ew-resize; }
+#sky-window.atlas-orbiting::after {
+  content: ''; position: absolute; z-index: 5; pointer-events: none;
+  left: var(--pivot-x); top: var(--pivot-y); transform: translate(-50%, -50%);
+  width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--mint);
+  box-shadow: 0 0 0 1px #07121ab3, inset 0 0 0 1px #07121ab3;
 }

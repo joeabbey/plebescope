@@ -1,4 +1,6 @@
-import { fields } from './public/fields.js';
+import { createAuth } from './auth.js';
+import { atlasTile, atlasUrl, searchAtlas } from './atlas.js';
+import { fields, resolveField } from './public/fields.js';
 import { skyBox } from './public/sky.js';
 import { pairedCutout } from './paired.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -21,15 +23,52 @@ import { parseRegion } from './public/discovery.js';
 import { openImagery, sendImage, validTile } from './imagery.js';
 import { modes } from './public/modes.js';
 
+const auth = await createAuth();
 const root = fileURLToPath(new URL('.', import.meta.url));
 const cache = await mkdtemp(join(tmpdir(), 'plebescope-'));
 const images = new Map();
 const tileSize = 512;
 const overlap = 64;
 const tileHost = 'https://stsci-opo.org/';
-const samples = new Map([...fields].map(([id, image]) => [id, { image, source: image.source }]));
+function sampleFor(id) {
+  const image = resolveField(id);
+  if (image) return { image, source: image.source };
+}
+
+// Work is serialized for large uploads and scans. Keep the public metadata
+// and survey services bounded as well, even without proxy rate limits.
+let activeLookups = 0;
+const jobs = new Map();
+function allowJob(owner) {
+  const now = Date.now();
+  for (const [id, job] of jobs) if (job.until <= now) jobs.delete(id);
+  const job = jobs.get(owner) ?? { count: 0, until: now + 60000 };
+  if (job.count >= 30 || jobs.size >= 2048) return false;
+  job.count++;
+  jobs.set(owner, job);
+  return true;
+}
+
+const maxUpload = 128 * 1024 ** 2;
+const uploadLifetime = 24 * 3600000;
+async function expireUploads() {
+  for (const [id, image] of images) {
+    if (image.expires <= Date.now()) {
+      await rm(join(cache, id), { recursive: true, force: true });
+      images.delete(id);
+    }
+  }
+}
+if (auth.enabled) setInterval(async () => {
+  if (processing) return;
+  processing = true;
+  try { await expireUploads(); } catch { console.warn('Unable to clear expired uploads.'); }
+  finally { processing = false; }
+}, 600000).unref();
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
+  ['/aladin.js', ['node_modules/aladin-lite/dist/aladin.js', 'text/javascript']],
+  ...['atlas-fields', 'atlas-view', 'atlas-network', 'atlas-worker', 'atlas', 'account', 'storage'].map(name => ['/' + name + '.js', ['public/' + name + '.js', 'text/javascript']]),
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/fields.js', ['public/fields.js', 'text/javascript; charset=utf-8']],
   ['/library.js', ['public/library.js', 'text/javascript; charset=utf-8']],
@@ -59,9 +98,12 @@ function respond(res, data, status = 200) {
   res.end(JSON.stringify(data));
 }
 
-async function makePyramid(path, file) {
+async function makePyramid(path, file, upload = false) {
   const info = await sharp(file, { limitInputPixels: false, sequentialRead: true }).metadata();
   if (!['jpeg', 'png'].includes(info.format)) throw new Error('Choose a JPEG or PNG image.');
+  if (upload && auth.enabled && (info.width * info.height > 100000000 || Math.max(info.width, info.height) > 32768 || info.pages > 1)) {
+    throw Error('Choose a single image up to 100 megapixels and at most 32,768 pixels per side.');
+  }
   const swap = [5, 6, 7, 8].includes(info.orientation);
   const width = swap ? info.height : info.width;
   const height = swap ? info.width : info.height;
@@ -77,7 +119,16 @@ async function writePyramid(path, pixels, width, height) {
   return { path: join(path, 'image_files'), width, height, tileSize, overlap };
 }
 
-async function acceptImage(req, res) {
+async function acceptImage(req, res, owner) {
+  if (auth.enabled) {
+    if (!req.headers['content-length'] || Number(req.headers['content-length']) > maxUpload) {
+      return respond(res, { error: 'Choose an image up to 128 MiB with a known size.' }, 413);
+    }
+    await expireUploads();
+    if (images.size >= 16 || [...images.values()].filter(image => image.owner === owner).length >= 4) {
+      return respond(res, { error: 'Upload limit reached. Temporary images expire after 24 hours.' }, 429);
+    }
+  }
   if (!['image/jpeg', 'image/png'].includes(req.headers['content-type'])) {
     respond(res, { error: 'Choose a JPEG or PNG image.' }, 415);
     return;
@@ -98,9 +149,9 @@ async function acceptImage(req, res) {
     let name;
     try { name = decodeURIComponent(req.headers['x-file-name'] ?? 'Image'); }
     catch { name = 'Image'; }
-    const pyramid = await makePyramid(path, file);
+    const pyramid = await makePyramid(path, file, true);
     await rm(file);
-    images.set(id, { ...pyramid });
+    images.set(id, { ...pyramid, owner, expires: auth.enabled ? Date.now() + uploadLifetime : Infinity });
     const { width, height } = pyramid;
     respond(res, { id, name, fingerprint: digest.digest('hex'), width, height, tileSize, overlap, format: 'jpeg', tiles: `/tiles/${id}/` });
   } catch (error) {
@@ -169,6 +220,7 @@ function exampleTileUrl(example, level, file) {
 
 function tileReader(image, example) {
   return async (level, column, row) => {
+    if (image.atlas) return (await atlasTile(imagery, image, level)).data;
     if (!example?.source) {
       const pyramid = example ? await pyramidFor(image) : image;
       return join(pyramid.path, String(level), `${column}_${row}.jpeg`);
@@ -257,36 +309,69 @@ const server = createServer((req, res) => {
 });
 
 async function handle(req, res) {
+  let countedLookup = false;
   try {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    if (path.startsWith('/auth/')) {
+      if (auth.enabled) return await auth.handle(req, res, url, respond);
+      if (path === '/auth/session') return respond(res, { enabled: false });
+      return respond(res, { error: 'Login disabled.' }, 404);
+    }
+    const owner = auth.member(req);
+    if (auth.enabled && req.method !== 'GET') {
+      if (!owner) return respond(res, { error: 'Sign in to upload, scan or reduce spikes.' }, 401);
+      if (req.headers.origin !== auth.origin) return respond(res, { error: 'Invalid origin.' }, 403);
+    }
+    if (auth.enabled && req.method === 'POST' && !allowJob(owner)) {
+      return respond(res, { error: 'Too many jobs. Try again in a minute.' }, 429);
+    }
+    if (path === '/api/atlas' || path.startsWith('/api/catalog/') || path.startsWith('/api/survey/')) {
+      if (activeLookups >= 12) return respond(res, { error: 'Service busy. Try again shortly.' }, 429);
+      activeLookups++;
+      countedLookup = true;
+    }
+    function owned(id) {
+      const image = images.get(id);
+      if (owner && image?.owner === owner && image.expires > Date.now()) return image;
+    }
+    if (req.method === 'GET' && path === '/api/atlas') {
+      const result = await searchAtlas(url.searchParams);
+      if (!result) return respond(res, { error: 'Enter an object name or valid coordinates.' }, 400);
+      return respond(res, result);
+    }
     if (req.method === 'GET' && assets.has(path)) {
       const [file, type] = assets.get(path);
       await serveFile(res, join(root, file), type);
       return;
     }
-    const sample = samples.get(path.startsWith('/api/') ? path.slice(5) : '');
+    const sample = sampleFor(path.startsWith('/api/') ? path.slice(5) : '');
     if (req.method === 'GET' && sample) {
-      if (!sample.source) await pyramidFor(sample.image);
+      if (sample.image.atlas) await imagery.get(atlasUrl(sample.image, sample.image.width), sample.image.width);
+      else if (!sample.source) await pyramidFor(sample.image);
       respond(res, sample.image);
       return;
     }
     const preview = path.match(/^\/preview\/([a-z0-9-]+)$/);
     if (req.method === 'GET' && preview) {
-      const image = fields.get(preview[1]);
+      const image = resolveField(preview[1]);
+      if (image?.atlas) return sendImage(res, await imagery.get(atlasUrl(image, 320), 320), 'image/jpeg');
       if (!image?.preview) return respond(res, { error: 'Unknown preview.' }, 404);
       sendImage(res, await imagery.get(image.preview, true), 'image/jpeg');
       return;
     }
     const survey = path.match(/^\/api\/survey\/([a-z0-9-]+)$/);
     if (req.method === 'GET' && survey) {
-      const image = fields.get(survey[1]);
+      const image = resolveField(survey[1]);
       if (!image) return respond(res, { error: 'Unknown field.' }, 404);
       if (url.searchParams.get('band') === 'paired') {
         const other = fields.get(image.paired);
         const area = skyBox(image, url.searchParams.get('box'));
         if (!other || !area) return respond(res, { error: 'Invalid comparison.' }, 400);
-        const png = await pairedCutout(image, other, area, tileReader(other, samples.get(other.id)));
+        const png = await pairedCutout(image, other, area, tileReader(other, sampleFor(other.id)));
         if (!png) return respond(res, { error: 'No overlap.' }, 422);
         res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' });
         res.end(png);
@@ -308,7 +393,7 @@ async function handle(req, res) {
     }
     const catalog = path.match(/^\/api\/catalog\/([a-z0-9-]+)$/);
     if (req.method === 'GET' && catalog) {
-      const image = fields.get(catalog[1]);
+      const image = resolveField(catalog[1]);
       if (!image) return respond(res, { error: 'Unknown field.' }, 404);
       const query = catalogQuery(image, url.searchParams);
       if (!query) return respond(res, { error: 'Invalid catalog search.' }, 400);
@@ -325,18 +410,20 @@ async function handle(req, res) {
     const tile = path.match(/^\/tiles\/([a-z0-9-]+)\/(\d{1,2})\/(\d{1,6}_\d{1,6}\.(jpe?g|png))$/);
     if (req.method === 'GET' && tile) {
       const [, id, level, file, format] = tile;
-      const example = samples.get(id);
+      const example = sampleFor(id);
       if (example && !validTile(example.image, level, file)) {
         return respond(res, { error: 'Unknown tile.' }, 404);
       }
-      if (example?.source) {
+      if (example?.image.atlas) {
+        sendImage(res, await atlasTile(imagery, example.image, level), 'image/jpeg');
+      } else if (example?.source) {
         const tile = await imagery.get(exampleTileUrl(example, level, file));
         sendImage(res, tile, format === 'png' ? 'image/png' : 'image/jpeg');
       } else if (example) {
         const pyramid = await pyramidFor(example.image);
         await serveFile(res, join(pyramid.path, level, file), 'image/jpeg', 'private, max-age=3600');
-      } else if (images.has(id)) {
-        await serveFile(res, join(images.get(id).path, level, file), 'image/jpeg', 'private, no-store');
+      } else if (owned(id)) {
+        await serveFile(res, join(owned(id).path, level, file), 'image/jpeg', 'private, no-store');
       } else {
         respond(res, { error: 'Image unavailable.' }, 404);
       }
@@ -344,8 +431,8 @@ async function handle(req, res) {
     }
     const reduce = path.match(/^\/api\/reduce-spikes\/([a-z0-9-]+)$/);
     if (req.method === 'POST' && reduce) {
-      const example = samples.get(reduce[1]);
-      const image = example?.image ?? images.get(reduce[1]);
+      const example = sampleFor(reduce[1]);
+      const image = example?.image ?? owned(reduce[1]);
       if (!image) {
         respond(res, { error: 'Image unavailable.' }, 404);
         return;
@@ -384,13 +471,13 @@ async function handle(req, res) {
     if (req.method === 'POST' && (path === '/api/image' || scan)) {
       const mode = url.searchParams.get('mode') ?? 'lenses';
       const referenceId = url.searchParams.get('reference');
-      const reference = images.get(referenceId);
+      const reference = owned(referenceId);
       if (scan && !Object.hasOwn(modes, mode)) {
         respond(res, { error: 'Choose a detection mode.' }, 400);
         return;
       }
       if (scan && mode === 'supernovae') {
-        const later = images.get(scan[1]);
+        const later = owned(scan[1]);
         if (!later || !reference || referenceId === scan[1]) {
           respond(res, { error: 'Choose separate earlier and later local images.' }, 400);
           return;
@@ -407,24 +494,24 @@ async function handle(req, res) {
       processing = true;
       try {
         if (!scan) {
-          await acceptImage(req, res);
+          await acceptImage(req, res, owner);
         } else if (url.searchParams.has('region')) {
-          const example = samples.get(scan[1]);
-          const image = example?.image ?? images.get(scan[1]);
+          const example = sampleFor(scan[1]);
+          const image = example?.image ?? owned(scan[1]);
           if (!image) return respond(res, { error: 'Image unavailable.' }, 404);
           const region = parseRegion(url.searchParams.get('region'), image);
           if (!region) return respond(res, { error: 'Choose an area at least 96 px across and up to 12 megapixels.' }, 400);
           const candidates = await scanRegion(image, example, region, mode, reference);
           respond(res, { candidates });
-        } else if (samples.has(scan[1])) {
+        } else if (sampleFor(scan[1])) {
           const id = scan[1];
-          const example = samples.get(id);
+          const example = sampleFor(id);
           if (!example.image.file) return respond(res, { error: 'Use a regional scan on this mosaic.' }, 400);
           const pyramid = await pyramidFor(example.image);
           const candidates = await runScan(pyramid, mode, undefined, mode);
           respond(res, { candidates: toDisplayCoordinates(candidates, example.image, pyramid) });
-        } else if (images.has(scan[1])) {
-          const image = images.get(scan[1]);
+        } else if (owned(scan[1])) {
+          const image = owned(scan[1]);
           const key = mode === 'supernovae' ? `${mode}:${referenceId}` : mode;
           respond(res, { candidates: await runScan(image, mode, reference, key) });
         } else {
@@ -439,6 +526,8 @@ async function handle(req, res) {
   } catch (error) {
     if (!res.headersSent && !res.destroyed) respond(res, { error: error.message }, 502);
     else if (!res.destroyed) res.destroy();
+  } finally {
+    if (countedLookup) activeLookups--;
   }
 }
 
@@ -453,6 +542,7 @@ async function shutdown() {
   await Promise.allSettled(active);
   await new Promise(resolve => server.close(resolve));
   await Promise.allSettled(active);
+  auth.close();
   await imagery.close();
   await rm(cache, { recursive: true, force: true });
 }

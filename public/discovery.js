@@ -1,3 +1,4 @@
+import { storage } from './storage.js';
 export function parseRegion(value, image) {
   if (typeof value !== 'string' || !/^\d+,\d+,\d+,\d+$/.test(value)) return;
   const [x, y, width, height] = value.split(',').map(Number);
@@ -62,14 +63,14 @@ export function scanHistory(key) {
   let runs = [];
   let error = '';
   try {
-    const items = JSON.parse(localStorage.getItem(key) ?? '[]');
+    const items = JSON.parse(storage.getItem(key) ?? '[]');
     runs = items.filter(item => Array.isArray(item?.candidates) && item.ratings).slice(0, 10);
   } catch {
     error = 'Unable to read local scan history.';
   }
   function save() {
     try {
-      localStorage.setItem(key, JSON.stringify(runs));
+      storage.setItem(key, JSON.stringify(runs));
       error = '';
     } catch {
       error = 'Browser storage is unavailable. New results are in memory only.';
@@ -163,7 +164,7 @@ export function createArea(ui, viewer, getImage, getFrame, refresh) {
     const text = !box ? (full ? 'Full resolution · May take several minutes.' : 'Drag a rectangle on the image.') :
       box.width < 96 || box.height < 96 ? 'Select at least 96 × 96 pixels.' :
       box.width * box.height > 12_000_000 ? 'Zoom in or draw a smaller area (12 MP max).' :
-      box.width.toLocaleString() + ' × ' + box.height.toLocaleString() + ' px · Native resolution';
+      box.width.toLocaleString() + ' × ' + box.height.toLocaleString() + (getImage().atlas ? ' px · Survey cutout' : ' px · Native resolution');
     if (ui['area-info'].textContent !== text) ui['area-info'].textContent = text;
     return full || Boolean(box && parseRegion([box.x, box.y, box.width, box.height].join(','), getImage()));
   }

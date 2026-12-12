@@ -1,11 +1,11 @@
-import { fields } from './fields.js';
+import { resolveField } from './fields.js';
 
 // See fields.js for release metadata and Gaia-based calibrations.
 // Reference pixels use FITS centers (1,1) at bottom left. OpenSeadragon
 // uses edge coordinates (0,0) at top left. Matrices are degrees/pixel.
 const rad = Math.PI / 180;
 export function calibration(image) {
-  const field = fields.get(image?.id);
+  const field = resolveField(image?.id);
   if (field?.sky && image.width === field.width && image.height === field.height) return field.sky;
 }
 

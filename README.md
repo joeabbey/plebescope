@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-Open [Plebescope](http://127.0.0.1:8884). Open **Image library** to browse nine images from Roman, Webb and Hubble. Zoom in, open **Detect**, choose a mode and run a scan. Select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
+Open [Plebescope](http://127.0.0.1:8884). Open **Image library** to browse 59 fields, or **Sky Atlas** to explore beyond the library. Zoom in, open **Detect**, choose a mode and run a scan. Select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
 
 Use **Open file** for your own JPEG or PNG. The browser sends your file to the Plebescope server for processing. When running locally, that server is on your computer. On a hosted instance, the operator receives the upload. Only upload files you are comfortable sharing with that server. Upload tiles use private, no-store responses and a temporary directory removed on clean shutdown.
 
@@ -21,7 +21,7 @@ The server listens on your computer's loopback interface. To use another port, r
 
 ## Image library
 
-[Browse the library](http://127.0.0.1:8884/?library=1) by telescope or object category. **Recent** remembers the last six library images in this browser. Each card shows dimensions and pixel count. Expand **Details** for highlights, scan modes, sky tools and the NASA release.
+[Browse the library](http://127.0.0.1:8884/?library=1) by name, telescope or object category. Try “lensing”, “deep fields” or “M51”. **Recent** remembers the last six library images in this browser. Each card shows dimensions and either pixel count or angular width. Expand **Details** for highlights, scan modes, sky tools and the release or survey credits.
 
 | Telescope | Images | Loading and scans |
 | --- | --- | --- |
@@ -30,13 +30,31 @@ The server listens on your computer's loopback interface. To use another port, r
 | Webb | SMACS 0723, Pandora’s Cluster | 29 MB and 186 MB respectively. Regional and whole-image scans. |
 | Hubble, VLT and Chandra | Pandora’s Cluster composite | 29 MB. Regional and whole-image scans. |
 
-Webb and Hubble use smaller previews in the gallery. On first open or comparison the server downloads the original from NASA and builds reusable zoom tiles. The field registry in `public/fields.js` holds the image sources, dimensions, highlights, sky calibrations and comparison pairs. Share a field with **Copy link** or open a field by ID, for example [Orion](http://127.0.0.1:8884/?image=orion).
+The original Webb and Hubble releases use smaller previews in the gallery. On first open or comparison the server downloads the original from NASA and builds reusable zoom tiles. The field registry in `public/fields.js` holds the image sources, dimensions, highlights, sky calibrations and comparison pairs. Share a field with **Copy link** or open a field by ID, for example [Orion](http://127.0.0.1:8884/?image=orion).
+
+## Sky Atlas
+
+[Open the Sky Atlas](http://127.0.0.1:8884/?atlas=1) to start at Euclid’s NGC 6505 Einstein ring. The **Sky Atlas** button in the workspace starts at the current sky position when available.
+
+- Search by name, Messier or NGC number, decimal ICRS degrees (`202.47, 47.19`) or sexagesimal coordinates (`13:29:52 +47:11:24`). Featured objects open in a recommended survey and framing. Other names go to CDS Sesame. Coordinates are parsed locally.
+- Pan and zoom with [Aladin Lite](https://aladin.cds.unistra.fr/). Browsers without WebGL 2 use a smaller preview with click-to-recenter and zoom buttons. Change **Survey** to keep the same coordinates. Checkmarks show reported coverage at the center. The live map places the selected survey over DSS2 optical imagery so you can see the surrounding sky. A change in resolution or color can mark the edge of the selected survey.
+- **Wide sky** pulls back to a 110° perspective view from inside the celestial sphere. The optional coordinate grid appears at 15°. **Fit survey** returns to the nearest featured pointing for a targeted survey or a wide overview for broad surveys. Zoom controls respect reduced-motion preferences.
+- Right-drag, middle-drag or Control-drag sideways to rotate the live sky around the point you press. A ring marks the pivot. Drag right to turn the sky counterclockwise, left to turn it clockwise. Hold Shift for 15° steps. On a touchscreen, twist with two fingers. Static previews rotate around their center.
+- The compass shows celestial north and east and the clockwise angle of north from the top of the screen. Drag the compass to rotate around the center, or focus it and use the left and right arrows. Click it or press **N** to reset to north up and east left.
+- **Save** remembers up to 30 positions in this browser. **Copy link** includes survey, center, width and rotation. Atlas rotation leaves workspace cutouts north up. **Open in workspace** creates a square 2,048 × 2,048 JPEG of the selected survey alone, from 0.001° to 60°. Wider views use the central 60° for the workspace. Try **Layers**, **Catalog** or a regional scan in **Detect**. Survey cutouts are resampled for display. Detector results and alignments need independent verification.
+- The 50 additional library entries use these cutouts. [Survey definitions and targets](public/atlas-fields.js) include Euclid, Rubin, Webb, Hubble, Pan-STARRS, DESI Legacy, DSS2, 2MASS and AllWISE. GALEX is available in the Atlas and Layers.
+
+The interactive map requests public HiPS tiles directly from CDS. Where supported, a browser service worker reports loading and retries temporary survey failures up to twice with backoff. It leaves local API and upload requests untouched. The server sends coordinates to the CDS coverage service and [HiPS2FITS](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) for cutouts, which use a TAN projection with north up and east left. Each survey links to its own metadata and credits. Respect the original data terms, including ESA/Euclid Q1’s CC BY-NC 3.0 IGO license. [Aladin Lite](https://github.com/cds-astro/aladin-lite) by CDS, Strasbourg is loaded separately from the unmodified npm distribution under [LGPL-3.0-or-later](https://www.gnu.org/licenses/lgpl-3.0.html). The repository’s MIT license covers Plebescope code.
+
+## Hosted sign-in
+
+Local mode is the default and allows every connected client to upload and scan. Keep it on loopback. For a shared instance, follow the [hosted sign-in guide](HOSTING.md) before granting public access. In members mode, anyone can explore and compare public imagery. Uploads, scans and spike reduction require GitHub, Google, MetaMask or Phantom sign-in.
 
 ## Server cache and restarts
 
-The cache stores only imagery from the built-in library. The browser, region scanner and diffraction preview share STScI tiles. Concurrent requests for one tile use a single download. Up to six different tiles or previews can download at once. There is no background crawl.
+The cache stores only public library and survey imagery. The browser, region scanner and diffraction preview share STScI tiles. Concurrent requests for one tile use a single download. Up to six different tiles or previews can download at once. There is no background crawl.
 
-- Roman tiles and gallery previews use a 512 MiB SQLite database. Older entries are evicted first. The server checks freshness for up to a day, uses upstream validators when available, and skips private or no-store responses. Inspect the `X-Plebescope-Cache` response header for `hit`, `miss` or `revalidated`.
+- Roman tiles, Atlas cutouts and gallery previews use a 512 MiB SQLite database. Older entries are evicted first. The server checks freshness for up to a day, uses upstream validators when available, and skips private or no-store responses. Inspect the `X-Plebescope-Cache` response header for `hit`, `miss` or `revalidated`.
 - NASA release pyramids have a separate 3 GiB budget. On first use after a restart the server checks the saved release and revalidates expired entries. A running instance keeps opened pyramids for the session. When active entries fill the budget, new builds use temporary storage. Allow additional disk space for downloads, staging, SQLite journals, uploads and scans.
 - The default path is `~/.cache/plebescope/<port>` under the service account, respecting `XDG_CACHE_HOME`. Set `PLEBESCOPE_CACHE_DIR` to a dedicated writable directory outside the checkout or to an empty string to disable persistence. Use a separate directory per instance. Stop the server before clearing its cache. Node 22 may print an experimental SQLite warning.
 - Keep authentication in front of the entire hosted app. Browser responses are private. Uploads, computed comparisons, catalog answers and scan results never enter the shared disk cache. Upload sizes are unrestricted by the app, so configure limits at the reverse proxy.

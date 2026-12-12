@@ -35,7 +35,7 @@ async function request(url, previous, timeout) {
   return { response, meta: freshness(response.headers) };
 }
 
-// Only the streamed Roman tiles and small gallery previews go in SQLite.
+// Public tiles, survey cutouts and gallery previews share one bounded cache.
 // Keep eviction indexed and cap the database itself, including free pages.
 async function openTiles(path, bytes) {
   const { DatabaseSync } = await import('node:sqlite');
@@ -134,7 +134,13 @@ export async function openImagery(directory, { tileBytes = 512 * MiB, pyramidByt
       if (response) {
         const bytes = Buffer.from(await response.arrayBuffer());
         const image = sharp(bytes, { limitInputPixels: preview ? 8000000 : 258 ** 2 });
-        if (preview) data = await image.resize(600, 310).jpeg().toBuffer();
+        if (typeof preview === 'number') {
+          const info = await image.metadata();
+          if (info.format !== 'jpeg' || info.width !== preview || info.height !== preview) throw Error('Invalid survey dimensions.');
+          const sample = await image.resize(64, 64).greyscale().raw().toBuffer();
+          if (sample.every(value => value === sample[0])) throw Error('No survey detail here. Try another survey.');
+          data = bytes;
+        } else if (preview) data = await image.resize(600, 310).jpeg().toBuffer();
         else {
           const info = await image.metadata();
           if (info.width > 258 || info.height > 258 || info.format !== (url.endsWith('.png') ? 'png' : 'jpeg')) {

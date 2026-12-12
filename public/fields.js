@@ -1,3 +1,4 @@
+import { featured, decodeAtlas } from './atlas-fields.js';
 // Curated, fixed sources only. DZI fields stream from STScI. Other fields
 // build a local tile pyramid from a NASA release on first open.
 const assets = 'https://assets.science.nasa.gov/content/dam/science/missions/';
@@ -108,3 +109,9 @@ export const fields = new Map(entries.map(entry => {
     releaseUrl: 'https://science.nasa.gov/asset/' + entry.telescope.toLowerCase() + '/' + entry.release + '/',
   }];
 }));
+
+for (const field of featured) fields.set(field.id, field);
+
+export function resolveField(id) {
+  return fields.get(id) ?? decodeAtlas(id);
+}
