@@ -9,10 +9,11 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { scanPyramid } from './detector.js';
-import { galaxies, galaxyCatalogue, galaxyClusters, galaxyMergers } from './sky-scan.js';
+import { anomalies, galaxies, galaxyCatalogue, galaxyClusters, galaxyMergers } from './sky-scan.js';
 import { supernovaCandidates } from './transients.js';
-import { extractSpikePatch, prepareSpikeReduction, renderSpikeReduction } from './spike-overlay.js';
+import { extractTileRegion, extractSpikePatch, prepareSpikeReduction, renderSpikeReduction } from './spike-overlay.js';
 import { catalogQuery, lookup } from './catalog.js';
+import { parseRegion } from './public/discovery.js';
 import { modes } from './public/modes.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -50,6 +51,8 @@ const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/viewer.js', ['public/viewer.js', 'text/javascript; charset=utf-8']],
+  ['/darkroom.js', ['public/darkroom.js', 'text/javascript; charset=utf-8']],
+  ['/discovery.js', ['public/discovery.js', 'text/javascript; charset=utf-8']],
   ['/sky.js', ['public/sky.js', 'text/javascript; charset=utf-8']],
   ['/inspector.js', ['public/inspector.js', 'text/javascript; charset=utf-8']],
   ['/explore.js', ['public/explore.js', 'text/javascript; charset=utf-8']],
@@ -73,8 +76,11 @@ async function makePyramid(path, file) {
   const swap = [5, 6, 7, 8].includes(info.orientation);
   const width = swap ? info.height : info.width;
   const height = swap ? info.width : info.height;
-  await sharp(file, { limitInputPixels: false, sequentialRead: true })
-    .autoOrient()
+  return writePyramid(path, sharp(file, { limitInputPixels: false, sequentialRead: true }).autoOrient(), width, height);
+}
+
+async function writePyramid(path, pixels, width, height) {
+  await pixels
     .flatten({ background: '#000000' })
     .jpeg({ quality: 94, chromaSubsampling: '4:4:4' })
     .tile({ size: tileSize, overlap, layout: 'dz', skipBlanks: -1 })
@@ -140,7 +146,7 @@ async function runScan(pyramid, mode, reference, key) {
     candidates = await supernovaCandidates(pyramid, reference);
   } else {
     pyramid.catalogue ??= await galaxyCatalogue(pyramid);
-    const detectors = { galaxies, clusters: galaxyClusters, mergers: galaxyMergers };
+    const detectors = { anomalies, galaxies, clusters: galaxyClusters, mergers: galaxyMergers };
     candidates = detectors[mode](pyramid.catalogue, pyramid);
   }
   pyramid.scans.set(key, candidates);
@@ -159,14 +165,38 @@ function exampleTileUrl(example, level, file) {
   return `${tileHost}${example.source}/manifest_files/${level}/${file}`;
 }
 
-async function loadSpikeModel(image, example, center, radius) {
-  const readTile = async (level, column, row) => {
+function tileReader(image, example) {
+  return async (level, column, row) => {
     if (!example) return join(image.path, String(level), `${column}_${row}.jpeg`);
     const file = `${column}_${row}.${image.format}`;
     const response = await fetch(exampleTileUrl(example, level, file), { signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error('Could not read all image tiles for this preview.');
+    if (!response.ok) throw new Error('Could not read all image tiles for this area.');
     return Buffer.from(await response.arrayBuffer());
   };
+}
+
+// Re-tile only the selected patch so every detector gets the same 64px overlap
+// across seams, even for Roman tiles with only one pixel of overlap.
+async function scanRegion(image, example, region, mode, reference) {
+  const path = await mkdtemp(join(cache, 'region-'));
+  async function crop(input, source, name) {
+    const dest = join(path, name);
+    await mkdir(dest);
+    const { rgb, width, height } = await extractTileRegion(input, region, tileReader(input, source));
+    return writePyramid(dest, sharp(rgb, { raw: { width, height, channels: 3 } }), width, height);
+  }
+  try {
+    const pyramid = await crop(image, example, 'target');
+    const earlier = mode === 'supernovae' ? await crop(reference, undefined, 'reference') : undefined;
+    const found = await runScan(pyramid, mode, earlier, mode);
+    return found.map(box => ({ ...box, x: box.x + region.x, y: box.y + region.y }));
+  } finally {
+    await rm(path, { recursive: true, force: true });
+  }
+}
+
+async function loadSpikeModel(image, example, center, radius) {
+  const readTile = tileReader(image, example);
   const maxReach = Math.min(radius, Math.max(image.width, image.height));
   const initialScale = maxReach > 1200 ? 2 : 1;
   for (let scale = initialScale; scale >= 1; scale /= 2) {
@@ -326,6 +356,14 @@ const server = createServer(async (req, res) => {
       try {
         if (!scan) {
           await acceptImage(req, res);
+        } else if (url.searchParams.has('region')) {
+          const example = samples.get(scan[1]);
+          const image = example?.image ?? images.get(scan[1]);
+          if (!image) return respond(res, { error: 'Image unavailable.' }, 404);
+          const region = parseRegion(url.searchParams.get('region'), image);
+          if (!region) return respond(res, { error: 'Choose an area at least 96 px across and up to 12 megapixels.' }, 400);
+          const candidates = await scanRegion(image, example, region, mode, reference);
+          respond(res, { candidates });
         } else if (samples.has(scan[1])) {
           const id = scan[1];
           const example = samples.get(id);
@@ -352,7 +390,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(port, '127.0.0.1', () => console.log(`Plebescope · http://127.0.0.1:${port}`));
+server.listen(port, '127.0.0.1', () => console.log(`Plebescope · http://127.0.0.1:${server.address().port}`));
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
     server.close();

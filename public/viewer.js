@@ -1,6 +1,8 @@
+import { createDarkroom } from './darkroom.js';
+import { createArea, reviewKey, scanHistory, scanKey, ViewHistory, visibleBoxes } from './discovery.js';
 import { createInspector } from './inspector.js';
 import { calibration, skyAt } from './sky.js';
-import { createExplorer, decodeFrame, encodeFrame } from './explore.js';
+import { createExplorer, drawThumbnail, decodeFrame, encodeFrame } from './explore.js';
 import { modes } from './modes.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
@@ -30,12 +32,28 @@ const inspector = createInspector(ui, { request, renderOverlays, switchPanel, go
 let clickTimer;
 let referenceImage;
 const results = new Map();
-let regions = [];
+const historyByField = new Map();
+let history;
+let runIndex = 0;
+let filtered = [];
+const stars = [];
+const area = createArea(ui, zoomer, () => activeImage, currentFrame, () => {
+  if (pickingStar && !ui.selection.hidden) pickStar();
+  controls();
+  renderOverlays();
+});
+const darkroom = createDarkroom(ui, zoomer, controls);
+const thumbnails = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    thumbnails.unobserve(target);
+    drawThumbnail(target, activeImage, JSON.parse(target.dataset.bounds));
+  }
+});
 let selected;
 let busy = false;
 let ready = false;
 let pickingStar = false;
-let spikePreview;
 let spikePoint;
 const spikeInputs = ['spike-radius', 'spike-intensity', 'spike-glow', 'spike-core'];
 
@@ -44,7 +62,9 @@ function controls() {
   ui.example.disabled = busy;
   ui.mode.disabled = busy;
   ui['choose-reference'].disabled = busy || !ready || Boolean(activeImage?.credit);
-  ui.scan.disabled = busy || !ready || (modeId === 'supernovae' && !referenceImage);
+  ui.scope.disabled = ui.draw.disabled = ui.runs.disabled = ui.revisit.disabled = busy || !ready;
+  scanControls();
+  historyControls();
   ui.bookmark.disabled = ui['copy-link'].disabled = !ready || busy;
   ui['inspect-center'].disabled = !ready;
   ui.fit.disabled = !ready;
@@ -54,8 +74,10 @@ function controls() {
   ui['spike-pick'].setAttribute('aria-pressed', String(pickingStar));
   ui['spike-example'].hidden = !pickingStar || !activeImage?.spikeExample;
   ui['spike-example'].disabled = busy || !ready;
-  ui['spike-visibility'].hidden = !spikePreview;
-  ui.peek.hidden = !spikePreview || !ui['spike-show'].checked;
+  ui['undo-star'].hidden = stars.length === 0;
+  ui['undo-star'].disabled = busy;
+  ui['spike-visibility'].hidden = !stars.length;
+  ui.peek.hidden = !darkroom.active() && (!stars.length || !ui['spike-show'].checked);
   if (ui.peek.hidden) peek(false);
   ui['spike-settings'].hidden = !pickingStar && !spikePoint;
   for (const id of spikeInputs) ui[id].disabled = busy || !ready;
@@ -81,17 +103,21 @@ function regionBounds(region) {
 function renderOverlays() {
   zoomer.clearOverlays();
   if (!ready) return;
-  if (spikePreview && ui['spike-show'].checked) {
+  if (ui['spike-show'].checked) for (const { patch: spikePreview } of stars) {
+    if (!spikePreview) continue;
     zoomer.addOverlay({
       element: spikePreview.element, location: regionBounds(spikePreview), checkResize: false,
     });
   }
+  if (stars.length) requestAnimationFrame(darkroom.clipStars);
   inspector.draw(zoomer);
+  if (!ui.detection.hidden && ui.scope.value === 'custom' && area.current()) {
+    const el = document.createElement('div');
+    el.className = 'region-outline';
+    zoomer.addOverlay({ element: el, location: regionBounds(area.current()), checkResize: false });
+  }
   if (ui.detection.hidden || !ui['show-boxes'].checked) return;
-  const selectedMatchesReference = regions.some(region => region.id === selected && region.matchesReference);
-  for (const region of regions) {
-    if (region.reference && selectedMatchesReference) continue;
-    if (region.matchesReference && region.id !== selected) continue;
+  for (const region of visibleBoxes(filtered, selected)) {
     const box = document.createElement('div');
     box.className = 'box';
     box.classList.toggle('selected', region.id === selected);
@@ -114,7 +140,7 @@ function focusRegion(region) {
   if (!ready) return;
   revealImage();
   selected = region.id;
-  for (const button of ui.candidates.querySelectorAll('button')) {
+  for (const button of ui.candidates.querySelectorAll('button.result')) {
     button.setAttribute('aria-pressed', String(button.dataset.region === selected));
   }
   renderOverlays();
@@ -123,22 +149,82 @@ function focusRegion(region) {
   zoomer.viewport.fitBoundsWithConstraints(view);
 }
 
-function renderResults(candidates = []) {
+function scanControls() {
+  ui.scan.disabled = !ready || !area.describe() || !ui.selection.hidden || busy || (modeId === 'supernovae' && !referenceImage);
+}
+
+function historyControls() {
+  ui.back.disabled = !ready || !history || history.index <= 0;
+  ui.forward.disabled = !ready || !history || history.index === history.entries.length - 1;
+}
+
+function recordFrame() {
+  if (!ready) return;
+  history.record(encodeFrame(currentFrame()));
+  historyControls();
+  updateUrl();
+}
+
+function navigate(step) {
+  const frame = history.move(step);
+  if (!frame) return;
+  goToFrame(decodeFrame(frame, activeImage), true);
+  // Preserve the forward stack even if the viewport has changed shape.
+  history.entries[history.index] = encodeFrame(currentFrame());
+  updateUrl();
+  historyControls();
+}
+
+function archive() {
+  const key = scanKey(activeImage, modeId, referenceImage);
+  if (!results.has(key)) results.set(key, scanHistory(key));
+  return results.get(key);
+}
+
+function resetReview() {
+  runIndex = 0;
+  ui.filter.value = 'all';
+  selected = undefined;
+}
+
+function renderResults() {
+  const data = archive();
+  const run = data.runs[runIndex];
+  const candidates = run?.candidates ?? [];
+  ui.review.hidden = !run;
+  const isGallery = ui.gallery.getAttribute('aria-pressed') === 'true';
+  ui.candidates.classList.toggle('gallery', isGallery && Boolean(run));
+  thumbnails.disconnect();
+  ui.runs.replaceChildren(...data.runs.map((scan, i) => {
+    const label = scan.area ? scan.area.width + '×' + scan.area.height : 'Entire image';
+    return new Option(new Date(scan.time).toLocaleString() + ' · ' + label, i);
+  }));
+  ui.runs.value = String(runIndex);
   const mode = modes[modeId];
   const reference = modeId === 'lenses' ? activeImage.reference
     : modeId === 'mergers' ? activeImage.interactingPair : undefined;
-  regions = candidates.map((region, index) => {
+  const regions = candidates.map((region, index) => {
     const referenceX = reference && reference.x + reference.width / 2;
     const referenceY = reference && reference.y + reference.height / 2;
     const matchesReference = reference && referenceX >= region.x && referenceX <= region.x + region.width
       && referenceY >= region.y && referenceY <= region.y + region.height;
     return { ...region, matchesReference, marker: String(index + 1) };
   });
-  if (reference) {
+  if (reference && !run?.area) {
     regions.unshift({ ...reference, reference: true, marker: 'Ref' });
   }
+  const rating = box => run?.ratings[reviewKey(box)] ?? 'new';
+  filtered = regions.filter(box => !run || ui.filter.value === 'all' ||
+    (!box.reference && rating(box) === ui.filter.value));
+  function updateCounts() {
+    const kept = candidates.filter(box => rating(box) === 'keep').length;
+    const rejected = candidates.filter(box => rating(box) === 'reject').length;
+    ui['review-info'].textContent = data.error || (!filtered.length && candidates.length
+      ? 'No candidates match this filter.' : kept + ' kept · ' + rejected + ' rejected');
+  }
+  updateCounts();
   ui.candidates.replaceChildren();
-  for (const region of regions) {
+  for (const region of filtered) {
     const item = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
@@ -166,9 +252,41 @@ function renderResults(candidates = []) {
       match.textContent = 'Overlaps NASA reference';
       detail.append(match);
     }
+    if (isGallery && run) {
+      const preview = document.createElement('canvas');
+      preview.width = preview.height = 112;
+      const size = 1.5 * Math.max(region.width, region.height);
+      preview.dataset.bounds = JSON.stringify({
+        x: region.x + (region.width - size) / 2, y: region.y + (region.height - size) / 2,
+        width: size, height: size,
+      });
+      thumbnails.observe(preview);
+      button.append(preview);
+    }
     button.append(marker, detail);
     button.addEventListener('click', () => focusRegion(region));
     item.append(button);
+    if (run && !region.reference) {
+      const actions = document.createElement('div');
+      actions.className = 'rating';
+      for (const value of ['keep', 'reject']) {
+        const rate = document.createElement('button');
+        rate.value = value;
+        rate.textContent = value === 'keep' ? 'Keep' : 'Reject';
+        rate.setAttribute('aria-label', rate.textContent + ' ' + title.textContent);
+        rate.setAttribute('aria-pressed', String(rating(region) === value));
+        rate.onclick = () => {
+          data.rate(run, region, value);
+          if (ui.filter.value !== 'all') return renderResults();
+          for (const action of actions.children) {
+            action.setAttribute('aria-pressed', String(rating(region) === action.value));
+          }
+          updateCounts();
+        };
+        actions.append(rate);
+      }
+      item.append(actions);
+    }
     ui.candidates.append(item);
   }
   renderOverlays();
@@ -201,10 +319,13 @@ function updateUrl() {
 
 function switchPanel(panel) {
   clearTimeout(clickTimer);
-  for (const id of ['explore', 'catalog', 'detect']) {
+  for (const id of ['explore', 'catalog', 'detect', 'darkroom']) {
     ui[id].setAttribute('aria-pressed', String(panel === id));
     ui[ui[id].getAttribute('aria-controls')].hidden = panel !== id;
   }
+  if (panel !== 'detect') area.stop();
+  else scanControls();
+  if (panel === 'darkroom') darkroom.update();
   document.querySelector('.inspector').scrollTop = 0;
   if (ready) {
     if (panel === 'catalog') inspector.readout();
@@ -221,20 +342,33 @@ function showMode() {
   ui.comparison.hidden = modeId !== 'supernovae';
   ui['reference-name'].textContent = referenceImage?.name
     ?? (activeImage?.credit ? 'Use Open JPEG to load the later exposure first.' : '');
-  const previous = results.get(modeId);
-  ui['scan-status'].textContent = previous?.status ?? mode.help;
-  if (activeImage) renderResults(previous?.candidates);
+  const previous = activeImage && archive().runs[runIndex];
+  const count = previous?.candidates.length;
+  let status = mode.help;
+  if (count === 0) status = modeId === 'anomalies'
+    ? 'No outliers found. Try a wider area with at least eight extended sources.'
+    : 'No candidates passed the detection criteria.';
+  if (count === 1) status = 'One candidate. Select it to inspect the region.';
+  if (count > 1) status = count + ' ranked candidates. Select one to inspect it.';
+  ui['scan-status'].textContent = status;
+  if (activeImage) renderResults();
   controls();
 }
 
 function showImage(image) {
   activeImage = image;
   referenceImage = undefined;
-  spikePreview = undefined;
   spikePoint = undefined;
   pickingStar = false;
-  results.clear();
   ready = false;
+  resetReview();
+  area.reset();
+  stars.length = 0;
+  darkroom.reset();
+  const key = image.fingerprint ?? image.id;
+  if (!historyByField.has(key)) historyByField.set(key, new ViewHistory());
+  history = historyByField.get(key);
+  pendingFrame ??= history.entries[history.index];
   selected = undefined;
   ui.example.value = image.credit ? image.id : '';
   ui.position.textContent = '';
@@ -278,6 +412,8 @@ async function loadExample(id) {
 
 function updateZoom() {
   if (!ready) return;
+  scanControls();
+  if (stars.length && ui.split.checked) requestAnimationFrame(darkroom.clipStars);
   const item = zoomer.world.getItemAt(0);
   const zoom = item.viewportToImageZoom(zoomer.viewport.getZoom(true));
   const frame = currentFrame();
@@ -291,6 +427,7 @@ function updateZoom() {
 }
 
 function pickStar() {
+  area.stop();
   clearTimeout(clickTimer);
   pickingStar = !pickingStar;
   ui.notice.textContent = pickingStar ? 'Select the center of a star with diffraction spikes.' : '';
@@ -310,6 +447,7 @@ async function reduceSpikes(point, { focus = false, adjusting = false } = {}) {
       glow: ui['spike-glow'].value, core: ui['spike-core'].value,
     });
     const patch = await request(`/api/reduce-spikes/${activeImage.id}?${params}`, { method: 'POST' });
+    let spikePreview;
     if (patch.png) {
       const element = document.createElement('img');
       element.alt = '';
@@ -317,10 +455,11 @@ async function reduceSpikes(point, { focus = false, adjusting = false } = {}) {
       element.src = `data:image/png;base64,${patch.png}`;
       await element.decode();
       spikePreview = { x: patch.x, y: patch.y, width: patch.width, height: patch.height, element };
-    } else {
-      spikePreview = undefined;
     }
+    const duplicate = stars.findIndex(star => star.point.x === x && star.point.y === y);
+    if (duplicate !== -1) stars.splice(duplicate, 1);
     spikePoint = { x, y };
+    stars.push({ point: spikePoint, patch: spikePreview, values: spikeInputs.map(id => ui[id].value) });
     if (!adjusting) ui['spike-show'].checked = true;
     pickingStar = false;
     ui.notice.textContent = '';
@@ -345,7 +484,7 @@ zoomer.addHandler('open', () => {
   ready = true;
   goToFrame(decodeFrame(pendingFrame, activeImage), true);
   pendingFrame = null;
-  updateUrl();
+  recordFrame();
   ui.notice.textContent = '';
   controls();
   renderOverlays();
@@ -360,9 +499,7 @@ zoomer.addHandler('tile-load-failed', event => {
   if (event.tile.level < 4) ui.notice.textContent = 'Image tiles unavailable. Try opening the image again.';
 });
 zoomer.addHandler('animation', updateZoom);
-zoomer.addHandler('animation-finish', () => {
-  if (ready) updateUrl();
-});
+zoomer.addHandler('animation-finish', recordFrame);
 zoomer.addHandler('resize', updateZoom);
 zoomer.addHandler('canvas-click', event => {
   if (!ready || !event.quick || (!pickingStar && !calibration(activeImage))) return;
@@ -402,11 +539,11 @@ for (const id of spikeInputs) {
 ui.example.addEventListener('change', () => loadExample(ui.example.value));
 ui.mode.addEventListener('change', () => {
   modeId = ui.mode.value;
-  selected = undefined;
+  resetReview();
   updateUrl();
   showMode();
 });
-for (const id of ['explore', 'catalog', 'detect']) {
+for (const id of ['explore', 'catalog', 'detect', 'darkroom']) {
   ui[id].onclick = () => switchPanel(id);
 }
 ui['map-toggle'].onclick = () => {
@@ -424,6 +561,7 @@ function peek(active) {
   const show = active && !ui.peek.hidden;
   ui.viewer.classList.toggle('peeking', show);
   ui.original.hidden = !show;
+  ui.wipe.hidden = show || !ui.split.checked;
 }
 ui.peek.onpointerdown = event => {
   ui.peek.setPointerCapture(event.pointerId);
@@ -441,7 +579,11 @@ window.addEventListener('keydown', event => {
   }
   if (event.repeat) return;
   if (event.key.toLowerCase() === 'f') ui.focus.click();
-  if (event.key === 'Escape') focusMode(false);
+  if (event.key === 'Escape') {
+    area.stop();
+    scanControls();
+    focusMode(false);
+  }
 });
 window.addEventListener('keyup', event => {
   if (event.code === 'Space') peek(false);
@@ -491,8 +633,7 @@ ui['reference-file'].addEventListener('change', async () => {
       throw new Error('Both JPEGs must have the same pixel dimensions and be aligned to the same sky.');
     }
     referenceImage = image;
-    results.delete('supernovae');
-    selected = undefined;
+    resetReview();
     showMode();
   } catch (error) {
     ui['scan-status'].textContent = error.message;
@@ -510,13 +651,12 @@ ui.scan.addEventListener('click', async () => {
   ui['scan-status'].textContent = mode.scan;
   try {
     const params = new URLSearchParams({ mode: modeId });
+    const region = area.current();
+    if (region) params.set('region', [region.x, region.y, region.width, region.height].join(','));
     if (modeId === 'supernovae') params.set('reference', referenceImage.id);
     const { candidates } = await request(`/api/scan/${activeImage.id}?${params}`, { method: 'POST' });
-    const status = candidates.length
-      ? `${candidates.length} ranked ${candidates.length === 1 ? 'candidate' : 'candidates'}. Select one to inspect it.`
-      : 'No candidates passed the detection criteria.';
-    results.set(modeId, { candidates, status });
-    selected = undefined;
+    archive().add(candidates, region);
+    resetReview();
     showMode();
   } catch (error) {
     ui['scan-status'].textContent = error.message;
@@ -529,3 +669,52 @@ switchPanel(Object.hasOwn(modes, requestedMode) ? 'detect' : 'explore');
 showMode();
 const requested = initialParams.get('image');
 loadExample(requested === 'fornax' ? 'fornax' : 'roman');
+
+ui.back.onclick = () => navigate(-1);
+ui.forward.onclick = () => navigate(1);
+ui.fullscreen.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    focusMode(!document.body.classList.contains('focus'));
+    ui.fullscreen.title = 'Fullscreen unavailable in this browser. Use Focus mode.';
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  ui.fullscreen.setAttribute('aria-pressed', String(Boolean(document.fullscreenElement)));
+  ui.fullscreen.title = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+});
+ui['undo-star'].onclick = () => {
+  stars.pop();
+  const latest = stars.at(-1);
+  spikePoint = latest?.point;
+  if (latest) spikeInputs.forEach((id, i) => {
+    ui[id].value = latest.values[i];
+    ui[id].dispatchEvent(new Event('input'));
+  });
+  controls();
+  renderOverlays();
+};
+ui.gallery.onclick = () => {
+  ui.gallery.setAttribute('aria-pressed', String(ui.gallery.getAttribute('aria-pressed') !== 'true'));
+  renderResults();
+};
+ui.runs.onchange = () => {
+  runIndex = Number(ui.runs.value);
+  selected = undefined;
+  ui.filter.value = 'all';
+  revisitScan();
+};
+ui.revisit.onclick = revisitScan;
+function revisitScan() {
+  const run = archive().runs[runIndex];
+  area.restore(run.area);
+  if (run.area) goToFrame(run.area);
+  else zoomer.viewport.goHome();
+  showMode();
+}
+ui.filter.onchange = () => {
+  selected = undefined;
+  renderResults();
+};
