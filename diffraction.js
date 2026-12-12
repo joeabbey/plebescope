@@ -18,7 +18,7 @@ function luminanceAt(luminance, stride, x, y) {
   return upper * (1 - fy) + lower * fy;
 }
 
-function brightCore(luminance, width, height, x, y) {
+export function brightCore(luminance, width, height, x, y) {
   const cutoff = luminance[y * width + x] - 11;
   let weight = 0;
   let sumX = 0;

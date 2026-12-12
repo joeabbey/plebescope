@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -11,6 +11,8 @@ import sharp from 'sharp';
 import { scanPyramid } from './detector.js';
 import { galaxies, galaxyCatalogue, galaxyClusters, galaxyMergers } from './sky-scan.js';
 import { supernovaCandidates } from './transients.js';
+import { extractSpikePatch, prepareSpikeReduction, renderSpikeReduction } from './spike-overlay.js';
+import { catalogQuery, lookup } from './catalog.js';
 import { modes } from './public/modes.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -29,6 +31,7 @@ const samples = new Map([
       id: 'roman', name: 'Abell 3128', width: 31000, height: 21000,
       tileSize: 256, overlap: 1, format: 'jpg', tiles: '/tiles/roman/', credit,
       reference: { id: 'nasa-lens', x: 11060, y: 11102, width: 246, height: 214 },
+      spikeExample: { x: 12672, y: 7904 },
     },
   }],
   ['fornax', {
@@ -39,6 +42,7 @@ const samples = new Map([
       tileSize: 256, overlap: 1, format: 'png', tiles: '/tiles/fornax/', credit,
       reference: { id: 'nasa-lens', x: 6000, y: 17930, width: 124, height: 116 },
       interactingPair: { id: 'nasa-pair', x: 2190, y: 15520, width: 255, height: 132 },
+      spikeExample: { x: 25665, y: 8896 },
     },
   }],
 ]);
@@ -46,6 +50,9 @@ const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
   ['/viewer.js', ['public/viewer.js', 'text/javascript; charset=utf-8']],
+  ['/sky.js', ['public/sky.js', 'text/javascript; charset=utf-8']],
+  ['/inspector.js', ['public/inspector.js', 'text/javascript; charset=utf-8']],
+  ['/explore.js', ['public/explore.js', 'text/javascript; charset=utf-8']],
   ['/modes.js', ['public/modes.js', 'text/javascript; charset=utf-8']],
   ['/openseadragon.js', ['node_modules/openseadragon/build/openseadragon/openseadragon.min.js', 'text/javascript; charset=utf-8']],
 ]);
@@ -53,6 +60,7 @@ const assets = new Map([
 const port = Number(process.env.PLEBESCOPE_PORT ?? process.env.LENS_VIEWER_PORT ?? 8884);
 let processing = false;
 const samplePyramids = new Map();
+let spikeModel;
 
 function respond(res, data, status = 200) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -84,7 +92,14 @@ async function acceptImage(req, res) {
   await mkdir(path);
   try {
     const file = join(path, 'source.jpg');
-    await pipeline(req, createWriteStream(file));
+    // Associate bookmarks with the same JPEG across sessions without storing its contents.
+    const digest = createHash('sha256');
+    await pipeline(req, async function* (chunks) {
+      for await (const chunk of chunks) {
+        digest.update(chunk);
+        yield chunk;
+      }
+    }, createWriteStream(file));
     let name;
     try { name = decodeURIComponent(req.headers['x-file-name'] ?? 'Image.jpg'); }
     catch { name = 'Image.jpg'; }
@@ -92,7 +107,7 @@ async function acceptImage(req, res) {
     await rm(file);
     images.set(id, { ...pyramid });
     const { width, height } = pyramid;
-    respond(res, { id, name, width, height, tileSize, overlap, format: 'jpeg', tiles: `/tiles/${id}/` });
+    respond(res, { id, name, fingerprint: digest.digest('hex'), width, height, tileSize, overlap, format: 'jpeg', tiles: `/tiles/${id}/` });
   } catch (error) {
     await rm(path, { recursive: true, force: true });
     if (!res.destroyed) respond(res, { error: error.message }, 422);
@@ -140,6 +155,48 @@ function toDisplayCoordinates(candidates, image, pyramid) {
   }));
 }
 
+function exampleTileUrl(example, level, file) {
+  return `${tileHost}${example.source}/manifest_files/${level}/${file}`;
+}
+
+async function loadSpikeModel(image, example, center, radius) {
+  const readTile = async (level, column, row) => {
+    if (!example) return join(image.path, String(level), `${column}_${row}.jpeg`);
+    const file = `${column}_${row}.${image.format}`;
+    const response = await fetch(exampleTileUrl(example, level, file), { signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw new Error('Could not read all image tiles for this preview.');
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const maxReach = Math.min(radius, Math.max(image.width, image.height));
+  const initialScale = maxReach > 1200 ? 2 : 1;
+  for (let scale = initialScale; scale >= 1; scale /= 2) {
+    const reach = Math.min(1200, Math.ceil(radius / scale));
+    const patch = await extractSpikePatch(image, center, readTile, { radius: reach + 30, scale });
+    const model = prepareSpikeReduction(patch, center, reach);
+    if (model) return model;
+    // Compact stars can lose their spike signature when downsampled.
+  }
+  return null;
+}
+
+async function prepareSpikePreview(id, image, example, center, { radius, intensity, glow, coreRadius }) {
+  const key = `${id}/${center.x}/${center.y}/${radius}`;
+  if (spikeModel?.key !== key) {
+    const model = await loadSpikeModel(image, example, center, radius);
+    if (!model) return null;
+    spikeModel = { key, model };
+  }
+  const preview = await renderSpikeReduction(spikeModel.model, intensity / 100, glow / 100, coreRadius);
+  if (!preview) return { png: null };
+  const { scale } = spikeModel.model.patch;
+  const x = preview.x * scale;
+  const y = preview.y * scale;
+  return {
+    x, y, width: Math.min(preview.width * scale, image.width - x),
+    height: Math.min(preview.height * scale, image.height - y), png: preview.png.toString('base64'),
+  };
+}
+
 async function serveFile(res, path, type, cached = false) {
   const file = createReadStream(path);
   try {
@@ -168,12 +225,26 @@ const server = createServer(async (req, res) => {
       respond(res, sample.image);
       return;
     }
+    const catalog = path.match(/^\/api\/catalog\/(roman|fornax)$/);
+    if (req.method === 'GET' && catalog) {
+      const query = catalogQuery(samples.get(catalog[1]).image, url.searchParams);
+      if (!query) return respond(res, { error: 'Invalid catalog search.' }, 400);
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      try {
+        const rows = await lookup(query, controller.signal);
+        respond(res, { rows });
+      } catch {
+        if (!res.destroyed) respond(res, { error: 'Catalog unavailable. Try again.' }, 502);
+      }
+      return;
+    }
     const tile = path.match(/^\/tiles\/([a-z0-9-]+)\/(\d{1,2})\/(\d{1,6}_\d{1,6}\.(jpe?g|png))$/);
     if (req.method === 'GET' && tile) {
       const [, id, level, file, format] = tile;
       const example = samples.get(id);
       if (example?.image.format === format) {
-        const url = `${tileHost}${example.source}/manifest_files/${level}/${file}`;
+        const url = exampleTileUrl(example, level, file);
         const upstream = await fetch(url, { signal: AbortSignal.timeout(15_000) });
         if (!upstream.ok) {
           respond(res, { error: 'STScI tile unavailable.' }, upstream.status);
@@ -186,6 +257,44 @@ const server = createServer(async (req, res) => {
         await serveFile(res, join(images.get(id).path, level, file), 'image/jpeg', true);
       } else {
         respond(res, { error: 'Image unavailable.' }, 404);
+      }
+      return;
+    }
+    const reduce = path.match(/^\/api\/reduce-spikes\/([a-z0-9-]+)$/);
+    if (req.method === 'POST' && reduce) {
+      const example = samples.get(reduce[1]);
+      const image = example?.image ?? images.get(reduce[1]);
+      if (!image) {
+        respond(res, { error: 'Image unavailable.' }, 404);
+        return;
+      }
+      const x = Number(url.searchParams.get('x') ?? NaN);
+      const y = Number(url.searchParams.get('y') ?? NaN);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= image.width || y >= image.height) {
+        respond(res, { error: 'Select a star inside the image.' }, 400);
+        return;
+      }
+      const radius = Number(url.searchParams.get('radius') ?? 600);
+      const intensity = Number(url.searchParams.get('intensity') ?? 90);
+      const glow = Number(url.searchParams.get('glow') ?? 0);
+      const coreRadius = Number(url.searchParams.get('core') ?? 16);
+      if (!Number.isInteger(radius) || radius < 200 || radius > 2400
+        || !Number.isInteger(coreRadius) || coreRadius < 4 || coreRadius > 96
+        || [intensity, glow].some(value => !Number.isInteger(value) || value < 0 || value > 100)) {
+        respond(res, { error: 'Use a spike radius of 200–2400 px, a core radius of 4–96 px, and strengths of 0–100%.' }, 400);
+        return;
+      }
+      if (processing) {
+        respond(res, { error: 'An image is already being processed. Try again shortly.' }, 409);
+        return;
+      }
+      processing = true;
+      try {
+        const preview = await prepareSpikePreview(reduce[1], image, example, { x, y }, { radius, intensity, glow, coreRadius });
+        if (preview) respond(res, preview);
+        else respond(res, { error: 'No diffraction pattern found. Click closer to the center of a bright star.' }, 422);
+      } finally {
+        processing = false;
       }
       return;
     }
