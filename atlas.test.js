@@ -6,7 +6,7 @@ import { atlasField, decodeAtlas, featured, surveys } from './public/atlas-field
 import { coordinates, destination } from './public/atlas.js';
 import { pixelAt, skyAt } from './public/sky.js';
 import { validTile, openImagery } from './imagery.js';
-import { cameraAngle, orientation, restoreView, rotationDrag, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
+import { cameraAngle, orbitDrag, orientation, restoreView, rotationDrag, skyView, surveyFit, wideAngle } from './public/atlas-view.js';
 import { fetchSurvey, isSurveyResource } from './public/atlas-network.js';
 import { surveyQuery } from './survey.js';
 
@@ -166,7 +166,45 @@ test('Fit survey allows room for rotated corners and preserves north direction',
   assert.equal(surveyFit(skyView('dss', 10, 20, 50, 300), 1).rotation, 300);
 });
 
-test('drag follows the pointer angle at any radius and holds still on radial movement', () => {
+test('sky drag follows horizontal displacement without accumulating rotation', () => {
+  const turn = orbitDrag([267, 65], 0, [267, 65]);
+  const angle = (dx, snap) => orientation(turn(dx, snap).rotation);
+  assert.equal(angle(60), 339);
+  assert.equal(angle(120), 318);
+  assert.equal(angle(120, true), 315);
+  for (let i = 0; i < 20; i++) assert.equal(angle(120), 318);
+  assert.equal(angle(-60), 21);
+  assert.equal(angle(0), 0);
+});
+
+test('orbit keeps a sky object at the original pixel across RA zero and near the poles', () => {
+  for (const [center, pivot] of [
+    [[267.78109, 65.53079], [267.86, 65.55]],
+    [[359, 15], [19, 25]],
+    [[180, 89], [35, 55]],
+    [[15, -85], [345, -72]],
+  ]) {
+    const turn = orbitDrag(center, 23, pivot);
+    // Independently project the pivot onto a north-up TAN plane, then apply
+    // the displayed clockwise compass rotation about the plane's center.
+    function project({ ra, dec, rotation }) {
+      const field = atlasField('dss', ra, dec, 60);
+      const p = pixelAt(field, { ra: pivot[0], dec: pivot[1] });
+      const x = p.x - field.width / 2, y = p.y - field.height / 2;
+      const a = rotation * Math.PI / 180;
+      return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+    }
+    const [x, y] = project({ ra: center[0], dec: center[1], rotation: 23 });
+    for (const dx of [120, -180, 450, 700, 120, 0]) {
+      const [u, v] = project(turn(dx));
+      assert.ok(Math.hypot(x - u, y - v) < 0.001);
+    }
+    assert.deepEqual([turn(0).ra, turn(0).dec].map(n => +n.toFixed(6)), center);
+    assert.equal(orientation(turn(0).rotation), 23);
+  }
+});
+
+test('compass drag follows the pointer angle at any radius and holds still on radial movement', () => {
   for (const radius of [45, 240, 390]) {
     const turn = rotationDrag(0, 0, -radius, 16);
     for (const degrees of [30, 60, 90, 150, 180, 210, 270, 330, 0]) {
@@ -179,7 +217,7 @@ test('drag follows the pointer angle at any radius and holds still on radial mov
   }
 });
 
-test('rotation pauses at the crosshair and resumes without flipping across it', () => {
+test('compass rotation pauses at the dial center and resumes without flipping across it', () => {
   const turn = rotationDrag(17, -200, 0, 16);
   assert.equal(turn(-1, 1), 17);
   assert.equal(turn(90, 0), 17);

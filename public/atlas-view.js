@@ -12,7 +12,45 @@ export function orientation(degrees, snap = false) {
   return ((ticks % 3600 + 3600) % 3600) / 10;
 }
 
-// Coordinates are relative to the crosshair (or the center of the compass).
+const rad = Math.PI / 180;
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function basis(ra, dec) {
+  const a = ra * rad, d = dec * rad;
+  return {
+    forward: [Math.cos(d) * Math.cos(a), Math.cos(d) * Math.sin(a), Math.sin(d)],
+    east: [-Math.sin(a), Math.cos(a), 0],
+    north: [-Math.sin(d) * Math.cos(a), -Math.sin(d) * Math.sin(a), Math.cos(d)],
+  };
+}
+
+// Rotate both camera axes around the sky direction under the initial press.
+// Keeping their dot products with the pivot fixed locks it to the same pixel,
+// even in a wide field. Always start from the original pose to avoid drift.
+export function orbitDrag(center, rotation, pivot) {
+  const { forward, east, north } = basis(...center);
+  const up = north.map((n, i) => n * Math.cos(rotation * rad) + east[i] * Math.sin(rotation * rad));
+  const axis = basis(...pivot).forward;
+  const [x, y, z] = axis;
+  return (dx, snap = false) => {
+    const angle = dx * 0.35; // degrees per CSS pixel, rightward turns the sky counterclockwise
+    const radians = (snap ? Math.round(angle / 15) * 15 : angle) * rad;
+    const c = Math.cos(radians), s = Math.sin(radians);
+    function turn(v) {
+      // Rodrigues' rotation formula.
+      const [a, b, d] = v;
+      const cross = [y * d - z * b, z * a - x * d, x * b - y * a];
+      const along = dot(axis, v) * (1 - c);
+      return v.map((value, i) => value * c + cross[i] * s + axis[i] * along);
+    }
+    const [a, b, d] = turn(forward), top = turn(up);
+    const ra = (Math.atan2(b, a) / rad + 360) % 360;
+    const dec = Math.atan2(d, Math.hypot(a, b)) / rad;
+    const next = basis(ra, dec);
+    return { ra, dec, rotation: Math.atan2(dot(top, next.east), dot(top, next.north)) / rad };
+  };
+}
+
+// Coordinates are relative to the center of the compass.
 // Inside the center circle a tiny movement could cause a half-turn. Pause
 // there and re-anchor on exit, even if a fast move skipped over the circle.
 export function rotationDrag(start, x, y, radius) {
@@ -75,7 +113,6 @@ export function surveyFit(view, aspect) {
   // Multi-field surveys can have many disjoint pointings. Pick the nearest
   // curated field using the dot product, including across RA zero.
   const [ra, dec] = view.sky.center;
-  const rad = Math.PI / 180;
   function score({ sky: { center: [x, y] } }) {
     return Math.sin(y * rad) * Math.sin(dec * rad) +
       Math.cos(y * rad) * Math.cos(dec * rad) * Math.cos((x - ra) * rad);

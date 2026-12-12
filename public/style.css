@@ -624,4 +624,11 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 #atlas-compass text { font: bold 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
 #atlas-compass:hover circle:first-child, #atlas-compass:focus-visible circle:first-child { stroke: var(--mint); }
 #atlas-compass span { pointer-events: none; font-size: 0.75rem; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 8px; background: #07121aeb; }
-#atlas-compass:active, #sky-window.rotating { cursor: grabbing; }
+#atlas-compass:active { cursor: grabbing; }
+#sky-window.atlas-orbiting { cursor: ew-resize; }
+#sky-window.atlas-orbiting::after {
+  content: ''; position: absolute; z-index: 5; pointer-events: none;
+  left: var(--pivot-x); top: var(--pivot-y); transform: translate(-50%, -50%);
+  width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--mint);
+  box-shadow: 0 0 0 1px #07121ab3, inset 0 0 0 1px #07121ab3;
+}
