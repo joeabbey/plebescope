@@ -1,5 +1,6 @@
+import { createCompass } from './compass.js';
 import { featured, surveys } from './atlas-fields.js';
-import { cameraAngle, clampAngle, orbitDrag, orientation, restoreView, rotationDrag, skyView, surveyFit, wideAngle } from './atlas-view.js';
+import { cameraAngle, clampAngle, orbitDrag, orientation, restoreView, skyView, surveyFit, wideAngle } from './atlas-view.js';
 import { fetchSurvey } from './atlas-network.js';
 import { skyAt } from './sky.js';
 import { storage } from './storage.js';
@@ -24,71 +25,6 @@ export function destination(text) {
   const name = compact(text);
   return featured.find(f => compact(f.name) === name || compact(f.name.split(' · ')[0]) === name ||
     (f.aliases.match(/(?:M|NGC|Abell)\s*\d+/g) ?? []).some(alias => compact(alias) === name));
-}
-
-// Capture only rotation gestures. Aladin continues to own left-drag panning,
-// pinch zoom and two-finger rotation on the sky itself.
-function compassControls(ui, current, rotate, beginOrbit) {
-  const windowEl = ui['sky-window'], button = ui['atlas-compass'];
-  let drag, suppressClick = false;
-  windowEl.addEventListener('pointerdown', event => {
-    const dial = button.contains(event.target);
-    const secondary = event.button === 1 || event.button === 2 || (event.button === 0 && event.ctrlKey);
-    if (drag || (dial ? event.button !== 0 : !secondary)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    suppressClick = false;
-    const target = dial ? button : windowEl;
-    const x = event.clientX, y = event.clientY;
-    drag = { dial, target, x, y, pointer: event.pointerId, held: [1, 4, 2][event.button] };
-    if (dial) {
-      const rect = button.querySelector('svg').getBoundingClientRect();
-      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
-      const turn = rotationDrag(current(), x - cx, y - cy, 5);
-      drag.move = e => {
-        const degrees = turn(e.clientX - cx, e.clientY - cy, e.shiftKey);
-        if (degrees !== current()) rotate(degrees);
-      };
-    } else {
-      const rect = windowEl.getBoundingClientRect();
-      const orbit = beginOrbit(x - rect.left, y - rect.top);
-      drag.move = e => orbit(e.clientX - x, e.shiftKey);
-    }
-    target.setPointerCapture(event.pointerId);
-  }, true);
-  windowEl.addEventListener('pointermove', event => {
-    if (!drag || drag.pointer !== event.pointerId) return;
-    if (!(event.buttons & drag.held)) return finish();
-    if (!drag.moved && Math.hypot(event.clientX - drag.x, drag.dial ? event.clientY - drag.y : 0) < 3) return;
-    drag.moved = true;
-    if (drag.dial) suppressClick = true;
-    drag.move(event);
-  });
-  function finish(event) {
-    if (!drag || (event?.pointerId !== undefined && event.pointerId !== drag.pointer)) return;
-    const { target, pointer } = drag;
-    drag = undefined;
-    if (target.hasPointerCapture(pointer)) target.releasePointerCapture(pointer);
-    windowEl.classList.remove('atlas-orbiting');
-  }
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) windowEl.addEventListener(name, finish);
-  window.addEventListener('blur', finish);
-  ui.atlas.addEventListener('close', finish);
-  windowEl.addEventListener('contextmenu', event => event.preventDefault(), true);
-  button.onclick = event => {
-    if (!suppressClick || event.detail === 0) rotate(0);
-    suppressClick = false;
-  };
-  document.addEventListener('keydown', event => {
-    if (!ui.atlas.open || event.altKey || event.metaKey || event.ctrlKey || event.isComposing ||
-        event.target.closest('input, textarea, select, [contenteditable]')) return;
-    if (event.key === 'n' || event.key === 'N') rotate(0);
-    else if (event.target === button && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-      const direction = event.key === 'ArrowRight' ? 1 : -1;
-      rotate(orientation(current() + direction * (event.shiftKey ? 15 : 1), event.shiftKey));
-    } else return;
-    event.preventDefault();
-  });
 }
 
 export function createAtlas(ui, request, load, current, restoreUrl) {
@@ -197,11 +133,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   }
   function drawCompass() {
     const degrees = field.rotation;
-    ui['compass-dial'].setAttribute('transform', 'rotate(' + degrees + ' 36 36)');
-    ui['compass-north'].setAttribute('transform', 'rotate(' + -degrees + ' 36 12)');
-    ui['compass-east'].setAttribute('transform', 'rotate(' + -degrees + ' 12 36)');
-    ui['compass-angle'].textContent = degrees + '°';
-    ui['atlas-compass'].setAttribute('aria-description', 'North is ' + degrees + '° clockwise from up. Use arrow keys to rotate.');
+    drawDial(degrees);
     if (fallback) preview.style.rotate = degrees + 'deg';
   }
   function saveUrl() {
@@ -222,11 +154,6 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       return (dx, snap) => syncRotation(turn(dx, snap).rotation);
     }
     const turn = orbitDrag(map.getRaDec(), -map.getRotation(), map.pix2world(x, y));
-    const frame = ui['sky-window'];
-    frame.style.setProperty('--pivot-x', x + 'px');
-    frame.style.setProperty('--pivot-y', y + 'px');
-    // Aladin's global .rotating class spins the whole element indefinitely.
-    frame.classList.add('atlas-orbiting');
     return (dx, snap) => {
       const next = turn(dx, snap);
       map.gotoRaDec(next.ra, next.dec);
@@ -234,12 +161,15 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
       readMap();
     };
   }
-  compassControls(ui, () => field.rotation, degrees => {
-    stopZoom();
-    // Aladin's positive direction is counterclockwise.
-    map?.setRotation(-degrees);
-    syncRotation(degrees);
-  }, beginOrbit);
+  const drawDial = createCompass(ui['sky-window'], ui['atlas-compass'], {
+    active: () => dialog.open, current: () => field.rotation, beginOrbit,
+    rotate(degrees) {
+      stopZoom();
+      // Aladin's positive direction is counterclockwise.
+      map?.setRotation(-degrees);
+      syncRotation(degrees);
+    },
+  });
   function display(next) {
     if (!next) return;
     field = next.viewId ? next : restoreView(next.id);
@@ -317,8 +247,10 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
   async function open(id) {
     const { image, frame } = current();
     const center = frame && skyAt(image, { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 });
-    const width = center && Math.hypot(image.sky.cd[0], image.sky.cd[2]) * Math.min(frame.width, image.width);
-    const next = restoreView(id) ?? (center ? skyView(image.atlas ?? 'dss', center.ra, center.dec, clampAngle(width)) : featured[0]);
+    // The TAN plate scale is linear in the tangent plane, not in degrees.
+    const extent = center && Math.hypot(image.sky.cd[0], image.sky.cd[2]) * frame.width;
+    const width = Math.atan(extent * Math.PI / 360) * 360 / Math.PI;
+    const next = restoreView(id) ?? (center ? skyView(image.atlas ?? 'dss', center.ra, center.dec, clampAngle(width), frame.north) : featured[0]);
     dialog.showModal();
     ui.target.value = '';
     savedList();
@@ -416,7 +348,7 @@ export function createAtlas(ui, request, load, current, restoreUrl) {
     ui['atlas-use'].disabled = true;
     status.textContent = 'Preparing a calibrated cutout…';
     try {
-      if (await load(selected)) dialog.close();
+      if (await load(selected, field.rotation)) dialog.close();
       else status.textContent = ui.notice.textContent;
     } finally { ui['atlas-use'].disabled = false; }
   };

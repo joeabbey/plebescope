@@ -1,16 +1,34 @@
+import { orientation } from './atlas-view.js';
 import { storage } from './storage.js';
 // Frames are in original image pixels. Keep the whole rectangle on other screen shapes.
-export function encodeFrame({ x, y, width, height }) {
-  return [x, y, width, height].map(n => Math.round(n * 100) / 100).join(',');
+export function encodeFrame({ x, y, width, height, rotation = 0 }) {
+  const angle = Math.round(orientation(rotation) * 10);
+  return [x, y, width, height].map(n => Math.round(n * 100) / 100).join(',') + (angle ? '~r' + angle : '');
+}
+
+// Scans and survey requests take axis-aligned source rectangles.
+export function frameBounds(frame) {
+  if (!frame.rotation) return frame;
+  const angle = frame.rotation * Math.PI / 180;
+  const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+  const width = frame.width * c + frame.height * s;
+  const height = frame.height * c + frame.width * s;
+  return { x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2, width, height };
 }
 
 export function decodeFrame(value, image) {
-  if (typeof value !== 'string' || !/^-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?){3}$/.test(value)) return;
-  const [x, y, width, height] = value.split(',').map(Number);
+  if (typeof value !== 'string') return;
+  const match = /^(-?\d+(?:\.\d+)?(?:,-?\d+(?:\.\d+)?){3})(?:~r([1-9]\d{0,3}))?$/.exec(value);
+  if (!match) return;
+  const [x, y, width, height] = match[1].split(',').map(Number);
+  const rotation = Number(match[2] ?? 0) / 10;
   const limit = 16 * Math.max(image.width, image.height);
-  if (width < 1 || height < 1 || width > limit || height > limit ||
-      x >= image.width || y >= image.height || x + width <= 0 || y + height <= 0) return;
-  return { x, y, width, height };
+  if (rotation >= 360 || width < 1 || height < 1 || width > limit || height > limit) return;
+  const frame = { x, y, width, height };
+  if (rotation) frame.rotation = rotation;
+  const box = frameBounds(frame);
+  if (box.x >= image.width || box.y >= image.height || box.x + box.width <= 0 || box.y + box.height <= 0) return;
+  return frame;
 }
 
 export function fieldStops(image) {
@@ -94,7 +112,11 @@ export function createExplorer(ui, getFrame, goTo, getLink) {
     detail.textContent = place.notes;
     text.append(title, detail);
     button.append(canvas, text);
-    button.onclick = () => goTo(decodeFrame(place.frame, image));
+    button.onclick = () => {
+      const frame = decodeFrame(place.frame, image);
+      if (editable) frame.rotation ??= 0;
+      goTo(frame);
+    };
     item.append(button);
     if (editable) {
       const edit = document.createElement('button');
@@ -184,7 +206,7 @@ export function createExplorer(ui, getFrame, goTo, getLink) {
     ui.highlights.hidden = !image.credit;
     ui.stops.replaceChildren(...fieldStops(image).map(place => row(place, false)));
     ui['saved-info'].textContent = image.credit
-      ? 'Views and notes stay in this browser. Links include only the field and framing.'
+      ? 'Views and notes stay in this browser. Links include only the field, framing and rotation.'
       : 'Reopen the same image in this browser to see your saved views and notes.';
     key = 'plebescope.views.v1.' + (image.fingerprint ?? image.id);
     loadSaved();

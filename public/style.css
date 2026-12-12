@@ -60,7 +60,7 @@ h1, h2, p { margin: 0; }
 .primary:hover:not(:disabled) { color: #112b20; background: #c6ffe7; }
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(272px, 18rem);
+  grid-template-columns: 23rem minmax(0, 1fr);
   min-height: calc(100vh - 68px);
 }
 .workspace {
@@ -94,7 +94,7 @@ main {
 .spike-settings output { font-variant-numeric: tabular-nums; color: var(--mint); }
 .spike-settings input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--mint); }
 .metadata { color: var(--muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
-.canvas { position: relative; min-width: 0; background: #07090c; }
+.canvas { position: relative; container-type: size; min-width: 0; background: #07090c; }
 #viewer { position: absolute; inset: 0; }
 .notice {
   pointer-events: none;
@@ -114,7 +114,8 @@ main {
 .inspector {
   min-width: 0;
   padding: 1.15rem;
-  border-left: 1px solid var(--border);
+  order: -1;
+  border-right: 1px solid var(--border);
   background: var(--surface);
   max-height: calc(100dvh - 68px);
   overflow: auto;
@@ -180,7 +181,7 @@ main {
   .topbar { padding-inline: 0.75rem; }
   .brand-mark { display: none; }
   main { display: block; }
-  .inspector { border-left: 0; max-height: none; }
+  .inspector { border-right: 0; max-height: none; }
 }
 @media (max-width: 355px) {
   .topbar { flex-wrap: wrap; height: auto; gap: 0.45rem; padding-block: 0.5rem; }
@@ -353,7 +354,6 @@ dialog .actions { justify-content: flex-end; margin-top: 1rem; }
 }
 
 /* Explorer toolbar and inspector */
-main { grid-template-columns: minmax(0, 1fr) 21.5rem; }
 .inspector { padding: 1rem; }
 .switcher { grid-template-columns: 1fr 1fr 0.9fr 1.24fr; }
 .switcher:has(#catalog[hidden]) { grid-template-columns: 1fr 1fr 1.25fr; }
@@ -410,7 +410,6 @@ main { grid-template-columns: minmax(0, 1fr) 21.5rem; }
 .gallery .result small { font-size: 0.75rem; }
 @media (max-width: 880px) {
   .inspector { padding: 0.65rem; }
-  main { grid-template-columns: minmax(0, 1fr) 19rem; }
   .switcher button { font-size: 0.76rem; }
 }
 @media (max-width: 700px) {
@@ -421,7 +420,6 @@ main { grid-template-columns: minmax(0, 1fr) 21.5rem; }
 }
 
 /* Sky layers share the same viewport as the original tile canvas. */
-main { grid-template-columns: minmax(0, 1fr) 23rem; }
 .switcher { grid-template-columns: 1fr 0.9fr 1fr 0.9fr 1.24fr; }
 .switcher button { font-size: 0.79rem; }
 #observatory section { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
@@ -460,7 +458,7 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 #distance { z-index: 4; color: var(--gold); transform: translate(-50%, -135%); }
 #viewer.measuring .openseadragon-canvas { cursor: crosshair !important; }
 @media (max-width: 940px) {
-  main { grid-template-columns: minmax(0, 1fr) 20rem; }
+  main { grid-template-columns: 20rem minmax(0, 1fr); }
   .inspector { padding: 0.62rem; }
   .switcher { gap: 1px; }
   .switcher button { font-size: 0.73rem; padding-inline: 1px; }
@@ -614,21 +612,32 @@ main { grid-template-columns: minmax(0, 1fr) 23rem; }
 @keyframes loading-pulse { to { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { #atlas-loading::before { animation: none; } }
 @media (max-width: 730px) { #atlas-context { top: auto; bottom: 10px; left: 10px; right: auto; } }
-#atlas-compass {
-  position: absolute; z-index: 6; top: 12px; right: 12px;
+.compass {
+  position: absolute; z-index: 13; top: 12px; right: 12px;
   display: grid; justify-items: center; gap: 3px;
   padding: 0; border: none; border-radius: 50% 50% 12px 12px;
   background: transparent; touch-action: none; user-select: none; cursor: grab;
 }
-#atlas-compass svg { width: clamp(60px, 10cqh, 78px); display: block; pointer-events: none; }
-#atlas-compass text { font: bold 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
-#atlas-compass:hover circle:first-child, #atlas-compass:focus-visible circle:first-child { stroke: var(--mint); }
-#atlas-compass span { pointer-events: none; font-size: 0.75rem; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 8px; background: #07121aeb; }
-#atlas-compass:active { cursor: grabbing; }
-#sky-window.atlas-orbiting { cursor: ew-resize; }
-#sky-window.atlas-orbiting::after {
+.compass svg { width: clamp(60px, 10cqh, 78px); display: block; pointer-events: none; }
+.compass text { font: bold 11px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+.compass:hover circle:first-child, .compass:focus-visible circle:first-child { stroke: var(--mint); }
+.compass span { pointer-events: none; font-size: 0.75rem; font-variant-numeric: tabular-nums; padding: 1px 8px; border-radius: 8px; background: #07121aeb; }
+.compass:active { cursor: grabbing; }
+.camera-orbiting { cursor: ew-resize; }
+.camera-orbiting::after {
   content: ''; position: absolute; z-index: 5; pointer-events: none;
   left: var(--pivot-x); top: var(--pivot-y); transform: translate(-50%, -50%);
   width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--mint);
   box-shadow: 0 0 0 1px #07121ab3, inset 0 0 0 1px #07121ab3;
 }
+
+.reticle {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none;
+  width: 21px; height: 21px; color: var(--mint); opacity: 0.85; z-index: 9;
+  background: linear-gradient(currentColor 0 0) center / 2px 100% no-repeat,
+    linear-gradient(currentColor 0 0) center / 100% 2px no-repeat;
+  mask: radial-gradient(circle, transparent 4px, black 4px);
+}
+#viewer.measuring ~ .reticle, #viewer.picking ~ .reticle, #viewer.peeking ~ .reticle { display: none; }
+#wipe span + span, #original { right: 100px; }
+#camera-hint { margin-bottom: 1rem; }

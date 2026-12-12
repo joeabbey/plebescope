@@ -43,3 +43,13 @@ test('thumbnails sample at most four tiles and skip the duplicated DZI edges', (
   assert.equal(local[3].top, 64);
   assert.equal(local[3].x, 12 * (112 / 130));
 });
+
+test('rotated frames round-trip through links without changing the unrotated camera extent', () => {
+  const frame = { x: 250, y: 900, width: 200, height: 550, rotation: 318.1 };
+  assert.deepEqual(decodeFrame(encodeFrame(frame), image), frame);
+  assert.equal(encodeFrame({ ...frame, rotation: -41.9 }), encodeFrame(frame));
+  assert.equal(encodeFrame({ ...frame, rotation: 360 }), '250,900,200,550');
+  for (const suffix of ['~r0', '~r3600', '~r60.5', '~r3~r4', '~r-1', '~rNaN']) {
+    assert.equal(decodeFrame('250,900,200,550' + suffix, image), undefined);
+  }
+});
