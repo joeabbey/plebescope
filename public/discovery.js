@@ -1,3 +1,4 @@
+import { frameBounds } from './explore.js';
 import { storage } from './storage.js';
 export function parseRegion(value, image) {
   if (typeof value !== 'string' || !/^\d+,\d+,\d+,\d+$/.test(value)) return;
@@ -7,7 +8,8 @@ export function parseRegion(value, image) {
   return { x, y, width, height };
 }
 
-export function clipFrame(frame, image) {
+export function clipFrame(view, image) {
+  const frame = frameBounds(view);
   const x = Math.max(0, Math.floor(frame.x));
   const y = Math.max(0, Math.floor(frame.y));
   const width = Math.max(0, Math.min(image.width, Math.ceil(frame.x + frame.width)) - x);
@@ -40,8 +42,10 @@ export class ViewHistory {
     const previous = this.entries[this.index];
     // Fitting a shared rectangle can introduce subpixel rounding differences.
     if (previous) {
-      const parts = previous.split(',').map(Number);
-      if (frame.split(',').every((value, i) => Math.abs(Number(value) - parts[i]) < 0.1)) return;
+      const [last, angle] = previous.split('~r');
+      const [next, rotation] = frame.split('~r');
+      const parts = last.split(',').map(Number);
+      if (angle === rotation && next.split(',').every((value, i) => Math.abs(Number(value) - parts[i]) < 0.1)) return;
     }
     this.entries.splice(this.index + 1);
     this.entries.push(frame);
@@ -130,15 +134,19 @@ export function createArea(ui, viewer, getImage, getFrame, refresh) {
     return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
   }
   ui.selection.onpointerdown = event => {
-    if (start || !event.isPrimary) return;
+    if (start || !event.isPrimary || event.button !== 0) return;
     start = local(event);
     ui.selection.setPointerCapture(event.pointerId);
   };
   ui.selection.onpointermove = event => {
     if (!start || !event.isPrimary) return;
-    const box = bounds(start, local(event));
+    const box = bounds(toImage(start), toImage(local(event)));
+    const item = viewer.world.getItemAt(0);
+    const top = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(box.x, box.y));
+    const zoom = item.viewportToImageZoom(viewer.viewport.getZoom(true));
     rect.hidden = false;
-    Object.assign(rect.style, { left: box.x + 'px', top: box.y + 'px', width: box.width + 'px', height: box.height + 'px' });
+    Object.assign(rect.style, { left: top.x + 'px', top: top.y + 'px', width: box.width * zoom + 'px',
+      height: box.height * zoom + 'px', transformOrigin: '0 0', rotate: viewer.viewport.getRotation(true) + 'deg' });
   };
   ui.selection.onpointerup = event => {
     if (!start || !event.isPrimary) return;

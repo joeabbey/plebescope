@@ -43,6 +43,16 @@ export function pixelAt(image, { ra, dec }) {
   };
 }
 
+// Native images can be rotated relative to north. Project the local meridian
+// into source pixels, accounting for the inverted screen Y axis.
+export function northAngle(image, center) {
+  const sky = skyAt(image, center);
+  if (!sky) return;
+  const step = sky.dec > 89.99 ? -0.001 : 0.001;
+  const next = pixelAt(image, { ra: sky.ra, dec: sky.dec + step });
+  return Math.atan2((next.x - center.x) / step, (center.y - next.y) / step) / rad;
+}
+
 export function sexagesimal({ ra, dec }) {
   const pad = n => String(n).padStart(2, '0');
   function format(value, units) {

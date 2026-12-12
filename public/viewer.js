@@ -1,3 +1,5 @@
+import { createCompass } from './compass.js';
+import { dragAngle, orientation } from './atlas-view.js';
 import { createLibrary } from './library.js';
 import { setupAccount } from './account.js';
 import { createAtlas } from './atlas.js';
@@ -6,7 +8,7 @@ import { createObservatory } from './observatory.js';
 import { createDarkroom } from './darkroom.js';
 import { createArea, reviewKey, scanHistory, scanKey, ViewHistory, visibleBoxes } from './discovery.js';
 import { createInspector } from './inspector.js';
-import { calibration, skyAt } from './sky.js';
+import { calibration, northAngle, skyAt } from './sky.js';
 import { createExplorer, drawThumbnail, decodeFrame, encodeFrame } from './explore.js';
 import { modes } from './modes.js';
 
@@ -16,6 +18,7 @@ const zoomer = OpenSeadragon({
   id: 'viewer',
   showNavigationControl: false,
   showNavigator: true,
+  gestureSettingsTouch: { pinchRotate: true },
   navigatorId: 'minimap',
   navigatorDisplayRegionColor: '#a5f1d0',
   navigatorOpacity: 1,
@@ -33,7 +36,7 @@ const initialParams = new URLSearchParams(window.location.search);
 const requestedMode = initialParams.get('mode');
 let modeId = Object.hasOwn(modes, requestedMode) ? requestedMode : 'lenses';
 let openLibrary = initialParams.get('library') === '1';
-let pendingFrame = initialParams.get('view');
+let pendingFrame = initialParams.get('view'), atlasRotation;
 const openAtlas = createAtlas(ui, request, loadExample, () => ({ image: activeImage, frame: ready && currentFrame() }), updateUrl);
 const rememberField = createLibrary(ui, loadExample);
 const showField = createExplorer(ui, currentFrame, goToFrame, () => viewLink().href);
@@ -85,7 +88,7 @@ function controls() {
   ui.bookmark.disabled = ui['copy-link'].disabled = !ready || busy;
   ui['inspect-center'].disabled = !ready;
   for (const id of ['measure', 'band', 'show-simbad', 'show-wise']) ui[id].disabled = !ready;
-  ui.fit.disabled = !ready;
+  ui.fit.disabled = ui['image-compass'].disabled = !ready;
   ui['zoom-in'].disabled = !ready;
   ui['zoom-out'].disabled = !ready;
   ui['spike-pick'].disabled = busy || !ready;
@@ -178,7 +181,7 @@ function historyControls() {
 }
 
 function recordFrame() {
-  if (!ready) return;
+  if (!ready || cameraDrag) return;
   history.record(encodeFrame(currentFrame()));
   historyControls();
   updateUrl();
@@ -187,7 +190,7 @@ function recordFrame() {
 function navigate(step) {
   const frame = history.move(step);
   if (!frame) return;
-  goToFrame(decodeFrame(frame, activeImage), true);
+  restoreFrame(frame);
   // Preserve the forward stack even if the viewport has changed shape.
   history.entries[history.index] = encodeFrame(currentFrame());
   observatory.schedule();
@@ -312,15 +315,65 @@ function renderResults() {
   renderOverlays();
 }
 
+// Keep the camera rectangle centered and unrotated in source pixels.
+// Tools needing the visible footprint use its rotated bounding box.
 function currentFrame() {
-  return zoomer.world.getItemAt(0).viewportToImageRectangle(zoomer.viewport.getBounds(true));
+  const view = zoomer.viewport;
+  const frame = zoomer.world.getItemAt(0).viewportToImageRectangle(view.getBoundsNoRotate(true));
+  const { x, y, width, height } = frame;
+  const rotation = view.getRotation(true);
+  const north = northAngle(activeImage, frame.getCenter());
+  return { x, y, width, height, rotation, north: orientation(rotation + (north ?? 0)), calibrated: north !== undefined };
+}
+
+function restoreFrame(value) {
+  const frame = decodeFrame(value, activeImage);
+  if (frame) goToFrame({ rotation: 0, ...frame }, true);
 }
 
 function goToFrame(bounds, immediate = false) {
   if (!ready || !bounds) return;
   if (!immediate) revealImage();
-  zoomer.viewport.fitBoundsWithConstraints(regionBounds(bounds), immediate);
+  let rect = regionBounds(bounds);
+  if (bounds.rotation !== undefined) {
+    zoomer.viewport.setRotation(bounds.rotation, true);
+    // fitBounds applies the view rotation. Cancel it for saved camera frames.
+    rect = rect.rotate(-bounds.rotation);
+  }
+  zoomer.viewport.fitBoundsWithConstraints(rect, immediate);
 }
+
+let cameraDrag = false;
+const drawImageCompass = createCompass(ui['image-window'], ui['image-compass'], {
+  active: () => ready && !document.querySelector('dialog[open]'),
+  current: () => currentFrame().north,
+  startDrag() { cameraDrag = true; },
+  rotate(degrees) {
+    if (!ready) return;
+    const frame = currentFrame();
+    zoomer.viewport.setRotation(orientation(frame.rotation + degrees - frame.north), true);
+  },
+  beginOrbit(x, y) {
+    clearTimeout(clickTimer);
+    const view = zoomer.viewport;
+    const start = view.getRotation(true);
+    const center = view.getCenter(true);
+    const pivot = view.pointFromPixel(new OpenSeadragon.Point(x, y), true);
+    // Freeze in-flight zoom and always recompute from the original press.
+    view.zoomTo(view.getZoom(true), null, true);
+    view.panTo(center, true);
+    return (dx, snap) => {
+      const angle = dragAngle(dx, snap);
+      view.setRotation(start - angle, true);
+      view.panTo(center.rotate(angle, pivot), true);
+    };
+  },
+  finishDrag() {
+    cameraDrag = false;
+    recordFrame();
+    observatory.schedule();
+  },
+});
 
 function viewLink() {
   const url = new URL('/', location.origin);
@@ -381,7 +434,8 @@ function showMode() {
   controls();
 }
 
-function showImage(image) {
+function showImage(image, rotation) {
+  atlasRotation = rotation;
   activeImage = image;
   referenceImage = undefined;
   spikePoint = undefined;
@@ -394,7 +448,7 @@ function showImage(image) {
   const key = image.fingerprint ?? image.id;
   if (!historyByField.has(key)) historyByField.set(key, new ViewHistory());
   history = historyByField.get(key);
-  pendingFrame ??= history.entries[history.index];
+  if (rotation === undefined) pendingFrame ??= history.entries[history.index];
   selected = undefined;
   const full = ui.scope.querySelector('option[value="full"]');
   full.disabled = Boolean(image.credit && !image.file);
@@ -425,13 +479,13 @@ function showImage(image) {
   });
 }
 
-async function loadExample(id) {
+async function loadExample(id, rotation) {
   busy = true;
   controls();
   try {
     const field = resolveField(id);
     ui.notice.textContent = field.mb ? 'Preparing ' + field.telescope + ' tiles · First download ' + field.mb + ' MB…' : 'Opening field…';
-    showImage(await request(`/api/${id}`));
+    showImage(await request(`/api/${id}`), rotation);
     return true;
   } catch (error) {
     pendingFrame = undefined;
@@ -449,6 +503,7 @@ function updateZoom() {
   const item = zoomer.world.getItemAt(0);
   const zoom = item.viewportToImageZoom(zoomer.viewport.getZoom(true));
   const frame = currentFrame();
+  drawImageCompass(frame.north, frame.calibrated);
   const x = Math.round(frame.x + frame.width / 2);
   const y = Math.round(frame.y + frame.height / 2);
   const sky = skyAt(activeImage, { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 });
@@ -521,7 +576,13 @@ zoomer.addHandler('open', () => {
     openLibrary = false;
     requestAnimationFrame(() => ui.example.click());
   }
-  goToFrame(decodeFrame(pendingFrame, activeImage), true);
+  zoomer.viewport.setRotation(atlasRotation ?? 0, true);
+  zoomer.viewport.goHome(true);
+  // A cutout spans the Atlas horizontal field. Fit remains available for
+  // seeing all four corners of the square at the chosen camera angle.
+  if (atlasRotation !== undefined) zoomer.viewport.zoomTo(1, null, true);
+  else restoreFrame(pendingFrame);
+  atlasRotation = undefined;
   pendingFrame = null;
   recordFrame();
   ui.notice.textContent = '';

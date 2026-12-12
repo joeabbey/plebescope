@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { calibration, measure, pixelAt, separation, skyAt, skyBox } from './public/sky.js';
+import { calibration, measure, northAngle, pixelAt, separation, skyAt, skyBox } from './public/sky.js';
 import { angularLabel } from './public/observatory.js';
 import { catalogQuery, overlayRows, parseCatalog } from './catalog.js';
 import { cutoutWcs, surveyImage, surveyQuery } from './survey.js';
@@ -101,4 +101,17 @@ test('a failed cutout retries on the CDS mirror, rejects blank coverage, and hon
   assert.deepEqual(calls, ['alasky.cds.unistra.fr', 'alaskybis.cds.unistra.fr']);
   await assert.rejects(surveyImage(q, AbortSignal.abort()), { name: 'AbortError' });
   assert.equal(calls.length, 3);
+});
+
+test('image compass uses local celestial north and distinguishes uncalibrated uploads', () => {
+  const center = { x: 15500, y: 10500 };
+  near(northAngle(roman, center), -75.48, 0.01);
+  assert.equal(northAngle({ ...roman, id: 'upload' }, center), undefined);
+  for (const image of [roman, fornax]) {
+    const p = { x: 11000, y: 5000 };
+    const angle = northAngle(image, p) * Math.PI / 180;
+    const north = { x: p.x + 20 * Math.sin(angle), y: p.y - 20 * Math.cos(angle) };
+    near(Math.sin(measure(image, p, north).angle * Math.PI / 180), 0);
+    assert.ok(skyAt(image, north).dec > skyAt(image, p).dec);
+  }
 });

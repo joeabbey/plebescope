@@ -10,6 +10,20 @@
   <script type="module" src="/viewer.js"></script>
 </head>
 <body>
+  <template id="compass-face">
+        <svg viewBox="0 0 72 72" aria-hidden="true">
+          <circle cx="36" cy="36" r="34" fill="#07121a" fill-opacity=".88" stroke="#77999f"/>
+          <circle cx="36" cy="36" r="30" fill="none" stroke="#72929e" stroke-width="3" stroke-dasharray="1 6.854"/>
+          <g class="compass-dial">
+            <path d="M36 18 42 36 36 33 30 36Z" fill="var(--mint)"/>
+            <path d="M36 54 42 36 36 39 30 36Z" fill="#8397a7"/>
+            <path d="M17 36H27 M45 36H55" stroke="#c3d5e2" stroke-width="1.5"/>
+            <text class="compass-north" x="36" y="12" fill="var(--mint)">N</text>
+            <text class="compass-east" x="12" y="36" fill="#edf3f5">E</text>
+          </g>
+        </svg>
+        <span class="compass-angle">0°</span>
+  </template>
   <header class="topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true"><span></span></div>
@@ -52,7 +66,7 @@
           </button>
         </div>
       </header>
-      <div class="canvas">
+      <div class="canvas" id="image-window">
         <div id="viewer" aria-label="Zoomable astronomy image"></div>
         <div id="survey-window" hidden></div>
         <div id="sky-drawing" hidden>
@@ -70,6 +84,8 @@
           <span id="wipe-left">Original</span><span id="wipe-right">Adjusted</span>
           <div id="divider" role="slider" tabindex="0" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
         </div>
+        <div class="reticle" aria-hidden="true"></div>
+        <button id="image-compass" class="compass" type="button" disabled aria-label="Reset north up" aria-keyshortcuts="N ArrowLeft ArrowRight"></button>
         <div id="minimap" aria-label="Field overview" title="Click or drag to move around"></div>
         <div id="position" class="metadata"></div>
         <div id="original" hidden>Original</div>
@@ -191,6 +207,7 @@
       </section>
       <section id="field">
         <p class="metadata" id="sky-hint" hidden>Click an object for catalog details. Open Layers to compare surveys and measure distances.</p>
+        <p class="metadata" id="camera-hint">Right-drag or Ctrl-drag sideways to rotate. Press N to reset the compass.</p>
         <div id="highlights">
           <h2>Field highlights</h2>
           <div class="places" id="stops"></div>
@@ -293,21 +310,7 @@
     </div>
     <div id="sky-window">
       <div id="atlas-map"></div><img id="atlas-preview" hidden alt="Survey preview">
-      <button id="atlas-compass" type="button" aria-label="Reset north up" aria-keyshortcuts="N ArrowLeft ArrowRight"
-        title="Drag to rotate · Shift snaps to 15° · Click or press N for north up">
-        <svg viewBox="0 0 72 72" aria-hidden="true">
-          <circle cx="36" cy="36" r="34" fill="#07121a" fill-opacity=".88" stroke="#77999f"/>
-          <circle cx="36" cy="36" r="30" fill="none" stroke="#72929e" stroke-width="3" stroke-dasharray="1 6.854"/>
-          <g id="compass-dial">
-            <path d="M36 18 42 36 36 33 30 36Z" fill="var(--mint)"/>
-            <path d="M36 54 42 36 36 39 30 36Z" fill="#8397a7"/>
-            <path d="M17 36H27 M45 36H55" stroke="#c3d5e2" stroke-width="1.5"/>
-            <text id="compass-north" x="36" y="12" fill="var(--mint)">N</text>
-            <text id="compass-east" x="12" y="36" fill="#edf3f5">E</text>
-          </g>
-        </svg>
-        <span id="compass-angle">0°</span>
-      </button>
+      <button id="atlas-compass" class="compass" type="button" aria-label="Reset north up" aria-keyshortcuts="N ArrowLeft ArrowRight"></button>
       <div id="atlas-loading" role="status" hidden></div>
       <div id="atlas-context" hidden>DSS2 optical background</div>
     </div>

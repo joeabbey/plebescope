@@ -23,6 +23,12 @@ function basis(ra, dec) {
   };
 }
 
+// Drag right to turn the scene counterclockwise in either viewer.
+export function dragAngle(dx, snap = false) {
+  const angle = dx * 0.35;
+  return snap ? Math.round(angle / 15) * 15 : angle;
+}
+
 // Rotate both camera axes around the sky direction under the initial press.
 // Keeping their dot products with the pivot fixed locks it to the same pixel,
 // even in a wide field. Always start from the original pose to avoid drift.
@@ -32,8 +38,7 @@ export function orbitDrag(center, rotation, pivot) {
   const axis = basis(...pivot).forward;
   const [x, y, z] = axis;
   return (dx, snap = false) => {
-    const angle = dx * 0.35; // degrees per CSS pixel, rightward turns the sky counterclockwise
-    const radians = (snap ? Math.round(angle / 15) * 15 : angle) * rad;
+    const radians = dragAngle(dx, snap) * rad;
     const c = Math.cos(radians), s = Math.sin(radians);
     function turn(v) {
       // Rodrigues' rotation formula.

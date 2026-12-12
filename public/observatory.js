@@ -21,9 +21,8 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
   const info = ui['measure-info'];
   const prompt = info.textContent;
 
-  function screen(p, frame) {
-    return { x: (p.x - frame.x) * ui.viewer.clientWidth / frame.width,
-      y: (p.y - frame.y) * ui.viewer.clientHeight / frame.height };
+  function screen(p) {
+    return viewer.world.getItemAt(0).imageToViewerElementCoordinates(new OpenSeadragon.Point(p.x, p.y));
   }
 
   // Always project the original footprint. A slow response must never be
@@ -34,8 +33,9 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
     const frame = currentFrame();
     const width = ui.viewer.clientWidth, height = ui.viewer.clientHeight;
     if (cutout) {
-      const p = screen(cutout.box, frame);
+      const p = screen(cutout.box);
       Object.assign(cutout.img.style, { left: p.x + 'px', top: p.y + 'px',
+        transformOrigin: '0 0', rotate: frame.rotation + 'deg',
         width: cutout.box.width / frame.width * 100 + '%', height: cutout.box.height / frame.height * 100 + '%' });
     }
     drawing.hidden = !pins.size && !first;
@@ -43,8 +43,7 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
     for (const entries of pins.values()) {
       for (const entry of entries) {
         const { button, pixel, row } = entry;
-        const p = entry.screen = { x: (pixel.x - frame.x) * width / frame.width,
-          y: (pixel.y - frame.y) * height / frame.height };
+        const p = entry.screen = screen(pixel);
         button.hidden = p.x < 0 || p.x > width || p.y < 0 || p.y > height;
         if (button.hidden) continue;
         button.style.left = p.x + 'px';
@@ -64,7 +63,7 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
     ui.ruler.toggleAttribute('hidden', !first);
     ui.distance.hidden = !first || !(last || hover);
     if (!first) return;
-    const a = screen(first, frame), b = screen(last || hover || first, frame);
+    const a = screen(first), b = screen(last || hover || first);
     for (const [id, point, n] of [['point-a', a, 1], ['point-b', b, 2]]) {
       for (const axis of ['x', 'y']) {
         ui[id].setAttribute('c' + axis, point[axis]);
@@ -127,9 +126,9 @@ export function createObservatory(ui, viewer, { currentFrame, darkroom, request,
   ui['clear-ruler'].onclick = clearRuler;
   ui.viewer.addEventListener('pointermove', event => {
     if (!measuring || !first || event.buttons) return;
-    const rect = ui.viewer.getBoundingClientRect(), frame = currentFrame();
-    const p = { x: frame.x + (event.clientX - rect.left) / rect.width * frame.width,
-      y: frame.y + (event.clientY - rect.top) / rect.height * frame.height };
+    const rect = ui.viewer.getBoundingClientRect();
+    const p = viewer.world.getItemAt(0).viewerElementToImageCoordinates(
+      new OpenSeadragon.Point(event.clientX - rect.left, event.clientY - rect.top));
     hover = skyAt(image, p) ? p : undefined;
     draw();
   });

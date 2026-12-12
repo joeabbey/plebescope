@@ -220,10 +220,20 @@ export function createDarkroom(ui, viewer, changed) {
     clipStars();
   }
   function clipStars() {
-    const edge = ui.viewer.clientWidth * split / 100;
+    const frame = ui.viewer.getBoundingClientRect();
+    const edge = frame.left + frame.width * split / 100;
     for (const el of ui.viewer.querySelectorAll('.spike-preview')) {
-      const left = el.getBoundingClientRect().left - ui.viewer.getBoundingClientRect().left;
-      el.style.clipPath = ui.split.checked ? 'inset(0 0 0 ' + Math.max(0, edge - left) + 'px)' : '';
+      if (!ui.split.checked) { el.style.clipPath = ''; continue; }
+      // OSD rotates the patch. Project the right half of the screen back
+      // into patch coordinates to keep the divider vertical.
+      const rect = el.getBoundingClientRect();
+      const center = new OpenSeadragon.Point(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      const corners = [[edge, frame.top], [frame.right, frame.top], [frame.right, frame.bottom], [edge, frame.bottom]];
+      const points = corners.map(([x, y]) => {
+        const p = new OpenSeadragon.Point(x, y).minus(center).rotate(-viewer.viewport.getRotation(true));
+        return (p.x + el.offsetWidth / 2) + 'px ' + (p.y + el.offsetHeight / 2) + 'px';
+      });
+      el.style.clipPath = 'polygon(' + points.join(',') + ')';
     }
   }
   ui.divider.onpointerdown = e => ui.divider.setPointerCapture(e.pointerId);

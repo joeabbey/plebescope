@@ -158,3 +158,19 @@ test('regional galaxy scan joins overlapping JPEG tiles and returns original coo
   assert.equal(response.status, 200, result.error);
   assert.ok(result.candidates.some(b => Math.abs(b.x + b.width / 2 - 512) < 4 && Math.abs(b.y + b.height / 2 - 450) < 4));
 });
+
+test('view history tracks rotation independently of framing and coalesces identical angles', () => {
+  const history = new ViewHistory();
+  history.record('0,0,400,300');
+  history.record('0,0,400,300~r900');
+  history.record('0.01,0,400,300~r900');
+  assert.equal(history.move(-1), '0,0,400,300');
+  assert.equal(history.move(1), '0,0,400,300~r900');
+});
+
+test('visible scan and survey bounds enclose the rotated frame in source pixels', () => {
+  const image = { width: 1000, height: 800 };
+  const frame = { x: 100, y: 200, width: 400, height: 200 };
+  assert.deepEqual(clipFrame({ ...frame, rotation: 90 }, image), { x: 200, y: 100, width: 200, height: 400 });
+  assert.deepEqual(clipFrame({ ...frame, rotation: 45 }, image), { x: 87, y: 87, width: 426, height: 426 });
+});
