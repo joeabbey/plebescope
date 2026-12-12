@@ -96,7 +96,7 @@ test('anomalies require a comparison population and explain the strongest deviat
 
 async function startViewer(t) {
   const server = spawn(process.execPath, ['server.js'], {
-    cwd: new URL('.', import.meta.url), env: { ...process.env, PLEBESCOPE_PORT: '0' },
+    cwd: new URL('.', import.meta.url), env: { ...process.env, PLEBESCOPE_PORT: '0', PLEBESCOPE_CACHE_DIR: '' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   t.after(async () => {
@@ -132,6 +132,8 @@ test('uploaded PNG images produce local zoom tiles without a sky calibration', {
   assert.equal(image.sky, undefined);
   const tile = await fetch(base + image.tiles + '9/0_0.jpeg');
   assert.equal(tile.status, 200);
+  assert.equal(tile.headers.get('cache-control'), 'private, no-store');
+  assert.equal(tile.headers.has('x-plebescope-cache'), false);
   const { width, height } = await sharp(Buffer.from(await tile.arrayBuffer())).metadata();
   assert.deepEqual([width, height], [267, 251]);
 });

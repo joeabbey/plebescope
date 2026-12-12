@@ -4,7 +4,7 @@ Plebescope is a local web app for exploring large astronomy images and flagging 
 
 ## Get started
 
-Install Node.js 22 or newer, then run:
+Install Node.js 22.13 or newer, then run:
 
 ```sh
 git clone https://github.com/joeabbey/plebescope.git
@@ -15,7 +15,7 @@ npm start
 
 Open [Plebescope](http://127.0.0.1:8884). Open **Image library** to browse nine images from Roman, Webb and Hubble. Zoom in, open **Detect**, choose a mode and run a scan. Select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
 
-Use **Open file** for your own JPEG or PNG. Plebescope creates temporary zoom tiles and processes the image on your computer.
+Use **Open file** for your own JPEG or PNG. The browser sends your file to the Plebescope server for processing. When running locally, that server is on your computer. On a hosted instance, the operator receives the upload. Only upload files you are comfortable sharing with that server. Upload tiles use private, no-store responses and a temporary directory removed on clean shutdown.
 
 The server listens on your computer's loopback interface. To use another port, run `PLEBESCOPE_PORT=8885 npm start`. Run `npm test` to check the detectors on simulated images.
 
@@ -30,7 +30,20 @@ The server listens on your computer's loopback interface. To use another port, r
 | Webb | SMACS 0723, Pandora’s Cluster | 29 MB and 186 MB respectively. Regional and whole-image scans. |
 | Hubble, VLT and Chandra | Pandora’s Cluster composite | 29 MB. Regional and whole-image scans. |
 
-Webb and Hubble use smaller previews in the gallery. The local server downloads each original from NASA on first open or comparison, then builds and reuses temporary zoom tiles until the server stops. The field registry in `public/fields.js` holds the image sources, dimensions, highlights, sky calibrations and comparison pairs. Share a field with **Copy link** or open a field by ID, for example [Orion](http://127.0.0.1:8884/?image=orion).
+Webb and Hubble use smaller previews in the gallery. On first open or comparison the server downloads the original from NASA and builds reusable zoom tiles. The field registry in `public/fields.js` holds the image sources, dimensions, highlights, sky calibrations and comparison pairs. Share a field with **Copy link** or open a field by ID, for example [Orion](http://127.0.0.1:8884/?image=orion).
+
+## Server cache and restarts
+
+The cache stores only imagery from the built-in library. The browser, region scanner and diffraction preview share STScI tiles. Concurrent requests for one tile use a single download. Up to six different tiles or previews can download at once. There is no background crawl.
+
+- Roman tiles and gallery previews use a 512 MiB SQLite database. Older entries are evicted first. The server checks freshness for up to a day, uses upstream validators when available, and skips private or no-store responses. Inspect the `X-Plebescope-Cache` response header for `hit`, `miss` or `revalidated`.
+- NASA release pyramids have a separate 3 GiB budget. On first use after a restart the server checks the saved release and revalidates expired entries. A running instance keeps opened pyramids for the session. When active entries fill the budget, new builds use temporary storage. Allow additional disk space for downloads, staging, SQLite journals, uploads and scans.
+- The default path is `~/.cache/plebescope/<port>` under the service account, respecting `XDG_CACHE_HOME`. Set `PLEBESCOPE_CACHE_DIR` to a dedicated writable directory outside the checkout or to an empty string to disable persistence. Use a separate directory per instance. Stop the server before clearing its cache. Node 22 may print an experimental SQLite warning.
+- Keep authentication in front of the entire hosted app. Browser responses are private. Uploads, computed comparisons, catalog answers and scan results never enter the shared disk cache. Upload sizes are unrestricted by the app, so configure limits at the reverse proxy.
+
+On SIGTERM or SIGINT, the server finishes active jobs before cleaning up. New POSTs receive HTTP 503 and a Retry-After header while it drains. Allow enough time at the service manager and reverse proxy for long scans. Interrupted uploads and scans cannot resume after a forced stop.
+
+GitHub Actions runs a clean production install and the test suite on Node 22 for pull requests and pushes to main. The workflow has read-only repository access and no deployment step.
 
 ## Explore a field
 
@@ -65,7 +78,7 @@ The gold ring marks your click. The panel shows its ICRS right ascension and dec
 
 These are positional associations. A single search may include foreground and background galaxies, multiple records for a lens, or no cataloged source. Infrared sources can blend several objects visible in the image. Zoom in before comparing positions.
 
-The sky projection in `public/sky.js` uses release AVM metadata for the Roman images and SMACS 0723, and a common tangent plane fitted to [Gaia DR3](https://gea.esac.esa.int/archive/) positions for both Pandora images. Coordinates and alignments are approximate. A lookup sends the selected sky coordinates and radius to the catalog services. Images and notes stay local. Results are cached in memory for up to 15 minutes. A dropped connection or temporary gateway error triggers one automatic retry for the affected catalog. If the local server is unreachable, start it again on the same port and select **Retry** without reloading the page.
+The sky projection in `public/sky.js` uses release AVM metadata for the Roman images and SMACS 0723, and a common tangent plane fitted to [Gaia DR3](https://gea.esac.esa.int/archive/) positions for both Pandora images. Coordinates and alignments are approximate. A lookup sends the selected sky coordinates and radius to the catalog services. Catalog requests exclude images and notes. Results are cached in memory for up to 15 minutes. A dropped connection or temporary gateway error triggers one automatic retry for the affected catalog. If the local server is unreachable, start it again on the same port and select **Retry** without reloading the page.
 
 ## Darkroom
 
