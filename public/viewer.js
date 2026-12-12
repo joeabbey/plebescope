@@ -1,3 +1,5 @@
+import { createLibrary } from './library.js';
+import { fields } from './fields.js';
 import { createObservatory } from './observatory.js';
 import { createDarkroom } from './darkroom.js';
 import { createArea, reviewKey, scanHistory, scanKey, ViewHistory, visibleBoxes } from './discovery.js';
@@ -27,7 +29,9 @@ let activeImage;
 const initialParams = new URLSearchParams(window.location.search);
 const requestedMode = initialParams.get('mode');
 let modeId = Object.hasOwn(modes, requestedMode) ? requestedMode : 'lenses';
+let openLibrary = initialParams.get('library') === '1';
 let pendingFrame = initialParams.get('view');
+const rememberField = createLibrary(ui, loadExample);
 const showField = createExplorer(ui, currentFrame, goToFrame, () => viewLink().href);
 const inspector = createInspector(ui, { request, renderOverlays, switchPanel, goToFrame, currentFrame });
 let clickTimer;
@@ -357,7 +361,7 @@ function showMode() {
   ui.scan.textContent = mode.action;
   ui.comparison.hidden = modeId !== 'supernovae';
   ui['reference-name'].textContent = referenceImage?.name
-    ?? (activeImage?.credit ? 'Use Open JPEG to load the later exposure first.' : '');
+    ?? (activeImage?.credit ? 'Use Open file to load the later exposure first.' : '');
   const previous = activeImage && archive().runs[runIndex];
   const count = previous?.candidates.length;
   let status = mode.help;
@@ -386,7 +390,9 @@ function showImage(image) {
   history = historyByField.get(key);
   pendingFrame ??= history.entries[history.index];
   selected = undefined;
-  ui.example.value = image.credit ? image.id : '';
+  const full = ui.scope.querySelector('option[value="full"]');
+  full.disabled = Boolean(image.credit && !image.file);
+  full.textContent = full.disabled ? 'Entire image · regional scans only' : 'Entire image';
   ui.position.textContent = '';
   clearTimeout(clickTimer);
   zoomer.gestureSettingsMouse.dblClickToZoom = Boolean(calibration(image));
@@ -395,9 +401,9 @@ function showImage(image) {
   inspector.reset(image);
   showField(image);
   const formatter = new Intl.NumberFormat();
-  ui['image-name'].textContent = image.name;
+  ui['image-name'].textContent = image.telescope ? image.telescope + ' · ' + image.name : image.name;
   ui['image-size'].textContent = `${formatter.format(image.width)} × ${formatter.format(image.height)} px`;
-  ui.credit.textContent = image.credit ?? 'Local JPEG';
+  ui.credit.textContent = image.credit ?? 'Local image';
   ui.zoom.textContent = '';
   ui.notice.textContent = 'Opening tiles…';
   showMode();
@@ -417,10 +423,12 @@ async function loadExample(id) {
   busy = true;
   controls();
   try {
+    const field = fields.get(id);
+    ui.notice.textContent = field.mb ? 'Preparing ' + field.telescope + ' tiles · First download ' + field.mb + ' MB…' : 'Opening field…';
     showImage(await request(`/api/${id}`));
   } catch (error) {
-    ui.example.value = activeImage?.credit ? activeImage.id : '';
-    ui.notice.textContent = error.message;
+    pendingFrame = undefined;
+    ui.notice.textContent = error.message + ' Choose the image again to retry.';
   } finally {
     busy = false;
     controls();
@@ -501,6 +509,11 @@ async function reduceSpikes(point, { focus = false, adjusting = false } = {}) {
 
 zoomer.addHandler('open', () => {
   ready = true;
+  rememberField(activeImage);
+  if (openLibrary) {
+    openLibrary = false;
+    requestAnimationFrame(() => ui.example.click());
+  }
   goToFrame(decodeFrame(pendingFrame, activeImage), true);
   pendingFrame = null;
   recordFrame();
@@ -558,7 +571,6 @@ for (const id of spikeInputs) {
     if (spikePoint && !pickingStar) reduceSpikes(spikePoint, { adjusting: true });
   });
 }
-ui.example.addEventListener('change', () => loadExample(ui.example.value));
 ui.mode.addEventListener('change', () => {
   modeId = ui.mode.value;
   resetReview();
@@ -592,6 +604,7 @@ ui.peek.onpointerdown = event => {
 ui.peek.onlostpointercapture = () => peek(false);
 window.addEventListener('blur', () => peek(false));
 window.addEventListener('keydown', event => {
+  if (ui.library.open) return;
   if (event.key === 'Escape') observatory.cancelMeasure();
   if (ui.editor.open || event.ctrlKey || event.altKey || event.metaKey ||
       event.target.closest('input, textarea, select')) return;
@@ -620,7 +633,7 @@ ui['zoom-out'].addEventListener('click', () => zoomer.viewport.zoomBy(1 / 1.5).a
 function upload(file) {
   return request('/api/image', {
     method: 'POST',
-    headers: { 'Content-Type': 'image/jpeg', 'X-File-Name': encodeURIComponent(file.name) },
+    headers: { 'Content-Type': file.type === 'image/png' || /\.png$/i.test(file.name) ? 'image/png' : 'image/jpeg', 'X-File-Name': encodeURIComponent(file.name) },
     body: file,
   });
 }
@@ -635,8 +648,7 @@ ui.file.addEventListener('change', async () => {
   try {
     showImage(await upload(file));
   } catch (error) {
-    ui.notice.textContent = '';
-    ui['scan-status'].textContent = error.message;
+    ui.notice.textContent = error.message;
   } finally {
     busy = false;
     controls();
@@ -653,7 +665,7 @@ ui['reference-file'].addEventListener('change', async () => {
   try {
     const image = await upload(file);
     if (image.width !== activeImage.width || image.height !== activeImage.height) {
-      throw new Error('Both JPEGs must have the same pixel dimensions and be aligned to the same sky.');
+      throw new Error('Both images must have the same pixel dimensions and be aligned to the same sky.');
     }
     referenceImage = image;
     resetReview();
@@ -691,7 +703,7 @@ ui.scan.addEventListener('click', async () => {
 switchPanel(Object.hasOwn(modes, requestedMode) ? 'detect' : 'explore');
 showMode();
 const requested = initialParams.get('image');
-loadExample(requested === 'fornax' ? 'fornax' : 'roman');
+loadExample(fields.has(requested) ? requested : 'roman');
 
 ui.back.onclick = () => navigate(-1);
 ui.forward.onclick = () => navigate(1);

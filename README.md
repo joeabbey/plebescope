@@ -13,11 +13,24 @@ npm ci
 npm start
 ```
 
-Open [Plebescope](http://127.0.0.1:8884). The example menu switches between Roman's **Abell 3128** and **Fornax A** fields. Zoom in, open **Detect**, choose a mode and run a scan. Select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
+Open [Plebescope](http://127.0.0.1:8884). Open **Image library** to browse nine images from Roman, Webb and Hubble. Zoom in, open **Detect**, choose a mode and run a scan. Select a result to zoom to it. **Show boxes** toggles the overlays, and **Fit** returns to the full image.
 
-Use **Open JPEG** to load your own image. Plebescope creates temporary zoom tiles and processes the JPEG on your computer. The bundled examples fetch public image tiles and JPEGs from NASA and STScI. The first whole-image Fornax A scan downloads about 603 MB. Later scans reuse the prepared tiles during the same server session.
+Use **Open file** for your own JPEG or PNG. Plebescope creates temporary zoom tiles and processes the image on your computer.
 
 The server listens on your computer's loopback interface. To use another port, run `PLEBESCOPE_PORT=8885 npm start`. Run `npm test` to check the detectors on simulated images.
+
+## Image library
+
+[Browse the library](http://127.0.0.1:8884/?library=1) by telescope or object category. **Recent** remembers the last six library images in this browser. Each card shows dimensions and pixel count. Expand **Details** for highlights, scan modes, sky tools and the NASA release.
+
+| Telescope | Images | Loading and scans |
+| --- | --- | --- |
+| Roman | Abell 3128, Fornax A | Streamed STScI tiles. Whole-image scans download the full release, about 603 MB for Fornax A. |
+| Roman | Orion Nebula, Carina Nebula, Large Magellanic Cloud, Galactic Center | Streamed tiles. Zoom in or draw a region to scan up to 12 megapixels at a time. |
+| Webb | SMACS 0723, Pandora’s Cluster | 29 MB and 186 MB respectively. Regional and whole-image scans. |
+| Hubble, VLT and Chandra | Pandora’s Cluster composite | 29 MB. Regional and whole-image scans. |
+
+Webb and Hubble use smaller previews in the gallery. The local server downloads each original from NASA on first open or comparison, then builds and reuses temporary zoom tiles until the server stops. The field registry in `public/fields.js` holds the image sources, dimensions, highlights, sky calibrations and comparison pairs. Share a field with **Copy link** or open a field by ID, for example [Orion](http://127.0.0.1:8884/?image=orion).
 
 ## Explore a field
 
@@ -25,32 +38,34 @@ Select a thumbnail under **Explore** to fly to a highlight. Click or drag the mi
 
 Use **Previous view** and **Next view** to retrace your steps. Each field keeps up to 100 positions in the current tab until reload. **Fullscreen** expands the workspace and falls back to focus mode if the browser blocks fullscreen.
 
-**Save current view** keeps the framing, name and notes in this browser for this site and port. Use the ••• menu to edit or delete a view. For local images, reopen the same JPEG to restore its bookmarks. The server hashes the upload as it streams in, so renaming the file is fine. Clearing site data removes saved views.
+**Save current view** keeps the framing, name and notes in this browser for this site and port. Use the ••• menu to edit or delete a view. For local images, reopen the same file to restore its bookmarks. The server hashes the upload as it streams in, so renaming the file is fine. Clearing site data removes saved views.
 
-For the Roman examples, **Copy link** captures the field and visible rectangle. The recipient needs a running copy of Plebescope at that address and port. A different screen shape can show extra sky around the rectangle. Links omit notes, uploads, scans and reduction settings.
+For library images, **Copy link** captures the field and visible rectangle. The recipient needs a running copy of Plebescope at that address and port. A different screen shape can show extra sky around the rectangle. Links omit notes, uploads, scans and reduction settings.
 
 ## Compare surveys and measure the sky
 
-Open **Layers** on Abell 3128 or Fornax A. These tools use the sky calibration of the two Roman releases. Uploaded JPEGs lack that calibration.
+Open **Layers** on any library image. Uploaded images use pixel coordinates.
 
-- **Compare surveys** lets you drag a divider between Roman and a second survey. Try **Ultraviolet · GALEX AIS** at the Fornax A highlight, or select DES DR2 or DSS2 (optical), 2MASS (near-infrared) or AllWISE (infrared). Turn off **Split view** and reduce **Opacity** to blend the images. **Hold for original** reveals Roman. Opening Darkroom or picking a star ends the comparison and restores the Roman adjustments.
+For a direct telescope comparison, open [Webb’s Pandora’s Cluster](http://127.0.0.1:8884/?image=webb-pandora), choose **Abell 2744** under **Explore**, then choose **Hubble composite** under **Layers → Compare with**. You can also start from the Hubble composite and select Webb NIRCam. Plebescope aligns the two releases locally using stars matched to Gaia DR3. The original shows through outside the other image’s bounds. The composite combines Hubble, VLT and Chandra data. Its colors include overlays, so use the split for visual exploration only.
+
+- **Compare surveys** lets you drag a divider between the original image and a second survey. Try **Ultraviolet · GALEX AIS** at the Fornax A highlight, or select DES DR2 or DSS2 (optical), 2MASS (near-infrared) or AllWISE (infrared). Turn off **Split view** and reduce **Opacity** to blend the images. **Hold for original** reveals the original. Opening Darkroom or picking a star ends the comparison and restores the previous adjustments.
 - **Catalog overlays** mark SIMBAD sources with blue circles and AllWISE sources with orange diamonds. Click a marker to inspect the record. A selector appears when several markers overlap. **Show names** skips labels that would collide. The view refreshes after you finish panning or zooming. Each layer shows up to 120 records. SIMBAD prioritizes highly referenced entries among the nearest 1,501 records and AllWISE uses W1 brightness. A limited result is a sample. Zoom in or use the Catalog tab for a specific position.
-- **Measure** starts a ruler. Click two points or catalog markers. The line follows the image during navigation. The readout gives great-circle separation in arcseconds and arcminutes, distance in Roman pixels and position angle east of celestial north. Press **Escape** to cancel or **Clear ruler** to remove the line.
+- **Measure** starts a ruler. Click two points or catalog markers. The line follows the image during navigation. The readout gives great-circle separation in arcseconds and arcminutes, distance in source pixels and position angle east of celestial north. Press **Escape** to cancel or **Clear ruler** to remove the line.
 
-[CDS HiPS2FITS](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) supplies color cutouts reprojected onto the visible Roman field. Enabling a survey or catalog sends the visible sky coordinates to the corresponding service. Cutouts are capped at 1,280 pixels on the long side. Resolution, coverage, observing dates and color processing vary. The alignment and ruler are approximate. Use calibrated scientific data for precision work. A missing or featureless cutout leaves the Roman image visible.
+[CDS HiPS2FITS](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) supplies color cutouts reprojected onto the visible field. Enabling an external survey or catalog sends the visible sky coordinates to the corresponding service. Cutouts are capped at 1,280 pixels on the long side. Resolution, coverage, observing dates and color processing vary. The alignment and ruler are approximate. Use calibrated scientific data for precision work. A missing or featureless cutout leaves the original visible.
 
 ## Look up an object
 
-On **Abell 3128** or **Fornax A**, zoom in and click an object to open **Catalog**. Double-click to zoom, or use **Look up center** to search the center of the view. For example, choose the Fornax A highlight and click the bright nucleus of NGC 1316. While picking a star for spike reduction, a click selects the star instead.
+On any library image, zoom in and click an object to open **Catalog**. Double-click to zoom, or use **Look up center** to search the center of the view. For example, choose the Fornax A highlight and click the bright nucleus of NGC 1316. While picking a star for spike reduction, a click selects the star instead.
 
 The gold ring marks your click. The panel shows its ICRS right ascension and declination in sexagesimal and decimal degrees. The lower-right readout always follows the view center. Choose a radius of 3, 10 or 30 arcseconds. Each catalog lists up to eight nearby entries in order of angular separation. Select an entry to mark its catalog position in mint. **Clear** removes both rings.
 
 - [SIMBAD](https://simbad.cfa.harvard.edu/simbad/) provides identifiers, classifications, redshifts, morphology, major axes and reference counts when available. Open the record for the bibliography.
 - [AllWISE](https://irsa.ipac.caltech.edu/Missions/wise.html) provides infrared source designations and W1 and W2 magnitudes through the NASA/IPAC Infrared Science Archive.
 
-These are positional associations. A single search may include foreground and background galaxies, multiple records for a lens, or no cataloged source. Infrared sources can blend several objects visible in Roman. Zoom in before comparing positions.
+These are positional associations. A single search may include foreground and background galaxies, multiple records for a lens, or no cataloged source. Infrared sources can blend several objects visible in the image. Zoom in before comparing positions.
 
-The two example calibrations in `public/sky.js` use the uncropped release images’ AVM spatial metadata and a tangent-plane projection. Coordinates are approximate. Uploaded JPEGs remain in pixel coordinates. A lookup sends the selected sky coordinates and radius to the catalog services. Images and notes stay local. Results are cached in memory for up to 15 minutes. A dropped connection or temporary gateway error triggers one automatic retry for the affected catalog. If the local server is unreachable, start it again on the same port and select **Retry** without reloading the page.
+The sky projection in `public/sky.js` uses release AVM metadata for the Roman images and SMACS 0723, and a common tangent plane fitted to [Gaia DR3](https://gea.esac.esa.int/archive/) positions for both Pandora images. Coordinates and alignments are approximate. A lookup sends the selected sky coordinates and radius to the catalog services. Images and notes stay local. Results are cached in memory for up to 15 minutes. A dropped connection or temporary gateway error triggers one automatic retry for the affected catalog. If the local server is unreachable, start it again on the same port and select **Retry** without reloading the page.
 
 ## Darkroom
 
@@ -60,7 +75,7 @@ Enable **Split view** and drag the divider or focus it and use the arrow keys. T
 
 ### Preview diffraction spike reduction
 
-Choose **Reduce spikes** and click the center of a bright star. On either Roman example, you can also choose **Try sample star**. Use **Show reduction** to toggle the preview. Press **Hold for original** or hold **Space** with the image focused to inspect the original until you release.
+Choose **Reduce spikes** and click the center of a bright star. On Abell 3128 or Fornax A, you can also choose **Try sample star**. Use **Show reduction** to toggle the preview. Press **Hold for original** or hold **Space** with the image focused to inspect the original until you release.
 
 **Spike radius** sets the requested reach in original image pixels, up to 2,400 px. **Spike intensity** controls how strongly detected rays are dimmed. **Glow softening** separately dims the estimated halo around the star and starts at 0%. Changes apply to the latest star when you release a slider. Select **Reduce spikes** again to add another star. **Undo star** removes the latest correction. Corrections and tone settings clear on image change or reload.
 
@@ -87,13 +102,14 @@ Plebescope stores the ten latest runs per field and mode in this browser, includ
 | Anomalies | Outliers in size, asymmetry or surface brightness relative to at least eight extended sources in the scan. |
 | Supernovae | New or brighter point sources between two exposures. |
 
-These scores rank candidates for inspection. Spiral arms, overlapping objects, and diffraction artifacts can resemble target features. The Roman examples include separate NASA reference boxes for the documented lenses and the interacting Fornax A pair.
+These scores rank candidates for inspection. Spiral arms, overlapping objects, and diffraction artifacts can resemble target features. Abell 3128 and Fornax A include separate NASA reference boxes for the documented lenses and the interacting Fornax A pair.
 
-For **Supernovae**, open the later JPEG first, then use **Choose earlier JPEG** and **Compare epochs**. Use aligned images of the same field with the same pixel dimensions, filter, and similar sharpness and contrast. Brightenings need follow-up to distinguish supernovae from variables and artifacts.
+For **Supernovae**, open the later local image first, then use **Choose earlier image** and **Compare epochs**. Use aligned images of the same field with the same pixel dimensions, filter, and similar sharpness and contrast. Brightenings need follow-up to distinguish supernovae from variables and artifacts.
 
 ## Image credits
 
-The Roman example images are credited to NASA, Caltech/IPAC, and STScI. The release pages provide image details and full credits.
+The NASA release pages list contributors and full credits. Highlights for Carina and the Large Magellanic Cloud use locations from the [STScI interactive maps](https://science.nasa.gov/mission/roman-space-telescope/first-images/).
 
-- [Abell 3128](https://science.nasa.gov/asset/roman/abell-3128/)
-- [Fornax A](https://science.nasa.gov/asset/roman/fornax-a/)
+- **Roman** · [Abell 3128](https://science.nasa.gov/asset/roman/abell-3128/), [Fornax A](https://science.nasa.gov/asset/roman/fornax-a/), [Orion Nebula](https://science.nasa.gov/asset/roman/orion-nebula/), [Carina Nebula](https://science.nasa.gov/asset/roman/carina-nebula-complex/), [Large Magellanic Cloud](https://science.nasa.gov/asset/roman/large-magellanic-cloud/), [Galactic Center](https://science.nasa.gov/asset/roman/galactic-center/)
+- **Webb** · [SMACS 0723](https://science.nasa.gov/asset/webb/webbs-first-deep-field-unveiled-nircam-image/), [Pandora’s Cluster](https://science.nasa.gov/asset/webb/pandoras-cluster-nircam-image/)
+- **Hubble, VLT and Chandra** · [Pandora’s Cluster](https://science.nasa.gov/asset/hubble/pandoras-cluster-abell-2744/)

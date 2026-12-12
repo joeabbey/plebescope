@@ -1,3 +1,6 @@
+import { fields } from './public/fields.js';
+import { skyBox } from './public/sky.js';
+import { pairedCutout } from './paired.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -22,35 +25,13 @@ const cache = await mkdtemp(join(tmpdir(), 'plebescope-'));
 const images = new Map();
 const tileSize = 512;
 const overlap = 64;
-const credit = 'NASA, Caltech/IPAC, STScI';
 const tileHost = 'https://stsci-opo.org/';
-const nasaImages = 'https://assets.science.nasa.gov/content/dam/science/missions/rst/releases/2026/12/';
-const samples = new Map([
-  ['roman', {
-    source: 'STScI-01M8G3A09A2C9YBP30DJNDAQNK',
-    jpeg: 'STScI-01M8YEM6DKGDVYNZAXYC0F3DBX.jpg',
-    image: {
-      id: 'roman', name: 'Abell 3128', width: 31000, height: 21000,
-      tileSize: 256, overlap: 1, format: 'jpg', tiles: '/tiles/roman/', credit,
-      reference: { id: 'nasa-lens', x: 11060, y: 11102, width: 246, height: 214 },
-      spikeExample: { x: 12672, y: 7904 },
-    },
-  }],
-  ['fornax', {
-    source: 'STScI-01M89HW1PJ88FH3T7X9EATNR95',
-    jpeg: 'STScI-01M90ZZTSTZEH4SZN6SVCJZVN4.jpg/jcr:content/renditions/100.jpg',
-    image: {
-      id: 'fornax', name: 'Fornax A', width: 30237, height: 19976,
-      tileSize: 256, overlap: 1, format: 'png', tiles: '/tiles/fornax/', credit,
-      reference: { id: 'nasa-lens', x: 6000, y: 17930, width: 124, height: 116 },
-      interactingPair: { id: 'nasa-pair', x: 2190, y: 15520, width: 255, height: 132 },
-      spikeExample: { x: 25665, y: 8896 },
-    },
-  }],
-]);
+const samples = new Map([...fields].map(([id, image]) => [id, { image, source: image.source }]));
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['public/style.css', 'text/css; charset=utf-8']],
+  ['/fields.js', ['public/fields.js', 'text/javascript; charset=utf-8']],
+  ['/library.js', ['public/library.js', 'text/javascript; charset=utf-8']],
   ['/viewer.js', ['public/viewer.js', 'text/javascript; charset=utf-8']],
   ['/darkroom.js', ['public/darkroom.js', 'text/javascript; charset=utf-8']],
   ['/discovery.js', ['public/discovery.js', 'text/javascript; charset=utf-8']],
@@ -74,7 +55,7 @@ function respond(res, data, status = 200) {
 
 async function makePyramid(path, file) {
   const info = await sharp(file, { limitInputPixels: false, sequentialRead: true }).metadata();
-  if (info.format !== 'jpeg') throw new Error('Choose a JPEG image.');
+  if (!['jpeg', 'png'].includes(info.format)) throw new Error('Choose a JPEG or PNG image.');
   const swap = [5, 6, 7, 8].includes(info.orientation);
   const width = swap ? info.height : info.width;
   const height = swap ? info.width : info.height;
@@ -91,16 +72,16 @@ async function writePyramid(path, pixels, width, height) {
 }
 
 async function acceptImage(req, res) {
-  if (req.headers['content-type'] !== 'image/jpeg') {
-    respond(res, { error: 'Choose a JPEG image.' }, 415);
+  if (!['image/jpeg', 'image/png'].includes(req.headers['content-type'])) {
+    respond(res, { error: 'Choose a JPEG or PNG image.' }, 415);
     return;
   }
   const id = randomUUID();
   const path = join(cache, id);
   await mkdir(path);
   try {
-    const file = join(path, 'source.jpg');
-    // Associate bookmarks with the same JPEG across sessions without storing its contents.
+    const file = join(path, 'source');
+    // Associate bookmarks with the same image across sessions without storing its contents.
     const digest = createHash('sha256');
     await pipeline(req, async function* (chunks) {
       for await (const chunk of chunks) {
@@ -109,8 +90,8 @@ async function acceptImage(req, res) {
       }
     }, createWriteStream(file));
     let name;
-    try { name = decodeURIComponent(req.headers['x-file-name'] ?? 'Image.jpg'); }
-    catch { name = 'Image.jpg'; }
+    try { name = decodeURIComponent(req.headers['x-file-name'] ?? 'Image'); }
+    catch { name = 'Image'; }
     const pyramid = await makePyramid(path, file);
     await rm(file);
     images.set(id, { ...pyramid });
@@ -122,15 +103,30 @@ async function acceptImage(req, res) {
   }
 }
 
-async function prepareSample({ jpeg }) {
+// Simultaneous opens, scans and comparisons share a single preparation.
+// A failed download must not prevent a later retry.
+function pyramidFor(image) {
+  if (!samplePyramids.has(image.id)) {
+    samplePyramids.set(image.id, prepareSample(image).catch(error => {
+      samplePyramids.delete(image.id);
+      throw error;
+    }));
+  }
+  return samplePyramids.get(image.id);
+}
+
+async function prepareSample(image) {
   const path = await mkdtemp(join(cache, 'sample-'));
   try {
-    const file = join(path, 'source.jpg');
-    const response = await fetch(nasaImages + jpeg, { signal: AbortSignal.timeout(300_000) });
-    if (!response.ok) throw new Error('NASA’s example JPEG is temporarily unavailable.');
+    const file = join(path, 'source');
+    const response = await fetch(image.file, { signal: AbortSignal.timeout(300_000) });
+    if (!response.ok) throw new Error('NASA’s source image is temporarily unavailable.');
     await pipeline(Readable.fromWeb(response.body), createWriteStream(file));
     const pyramid = await makePyramid(path, file);
     await rm(file);
+    if (!image.source && (pyramid.width !== image.width || pyramid.height !== image.height)) {
+      throw new Error('The release dimensions changed. Check the field calibration.');
+    }
     return pyramid;
   } catch (error) {
     await rm(path, { recursive: true, force: true });
@@ -169,7 +165,10 @@ function exampleTileUrl(example, level, file) {
 
 function tileReader(image, example) {
   return async (level, column, row) => {
-    if (!example) return join(image.path, String(level), `${column}_${row}.jpeg`);
+    if (!example?.source) {
+      const pyramid = example ? await pyramidFor(image) : image;
+      return join(pyramid.path, String(level), `${column}_${row}.jpeg`);
+    }
     const file = `${column}_${row}.${image.format}`;
     const response = await fetch(exampleTileUrl(example, level, file), { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error('Could not read all image tiles for this area.');
@@ -254,12 +253,36 @@ const server = createServer(async (req, res) => {
     }
     const sample = samples.get(path.startsWith('/api/') ? path.slice(5) : '');
     if (req.method === 'GET' && sample) {
+      if (!sample.source) await pyramidFor(sample.image);
       respond(res, sample.image);
       return;
     }
-    const survey = path.match(/^\/api\/survey\/(roman|fornax)$/);
+    const preview = path.match(/^\/preview\/([a-z0-9-]+)$/);
+    if (req.method === 'GET' && preview) {
+      const image = fields.get(preview[1]);
+      if (!image?.preview) return respond(res, { error: 'Unknown preview.' }, 404);
+      const response = await fetch(image.preview, { signal: AbortSignal.timeout(20000) });
+      if (!response.ok) return respond(res, { error: 'Preview unavailable.' }, 502);
+      const thumb = await sharp(Buffer.from(await response.arrayBuffer())).resize(600, 310).jpeg().toBuffer();
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+      res.end(thumb);
+      return;
+    }
+    const survey = path.match(/^\/api\/survey\/([a-z0-9-]+)$/);
     if (req.method === 'GET' && survey) {
-      const query = surveyQuery(samples.get(survey[1]).image, url.searchParams);
+      const image = fields.get(survey[1]);
+      if (!image) return respond(res, { error: 'Unknown field.' }, 404);
+      if (url.searchParams.get('band') === 'paired') {
+        const other = fields.get(image.paired);
+        const area = skyBox(image, url.searchParams.get('box'));
+        if (!other || !area) return respond(res, { error: 'Invalid comparison.' }, 400);
+        const png = await pairedCutout(image, other, area, tileReader(other, samples.get(other.id)));
+        if (!png) return respond(res, { error: 'No overlap.' }, 422);
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' });
+        res.end(png);
+        return;
+      }
+      const query = surveyQuery(image, url.searchParams);
       if (!query) return respond(res, { error: 'Invalid survey area or band.' }, 400);
       const controller = new AbortController();
       res.once('close', () => controller.abort());
@@ -273,9 +296,11 @@ const server = createServer(async (req, res) => {
       }
       return;
     }
-    const catalog = path.match(/^\/api\/catalog\/(roman|fornax)$/);
+    const catalog = path.match(/^\/api\/catalog\/([a-z0-9-]+)$/);
     if (req.method === 'GET' && catalog) {
-      const query = catalogQuery(samples.get(catalog[1]).image, url.searchParams);
+      const image = fields.get(catalog[1]);
+      if (!image) return respond(res, { error: 'Unknown field.' }, 404);
+      const query = catalogQuery(image, url.searchParams);
       if (!query) return respond(res, { error: 'Invalid catalog search.' }, 400);
       const controller = new AbortController();
       res.once('close', () => controller.abort());
@@ -291,7 +316,10 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && tile) {
       const [, id, level, file, format] = tile;
       const example = samples.get(id);
-      if (example?.image.format === format) {
+      if (example && !example.source && format === 'jpeg') {
+        const pyramid = await pyramidFor(example.image);
+        await serveFile(res, join(pyramid.path, level, file), 'image/jpeg', true);
+      } else if (example?.image.format === format) {
         const url = exampleTileUrl(example, level, file);
         const upstream = await fetch(url, { signal: AbortSignal.timeout(15_000) });
         if (!upstream.ok) {
@@ -358,11 +386,11 @@ const server = createServer(async (req, res) => {
       if (scan && mode === 'supernovae') {
         const later = images.get(scan[1]);
         if (!later || !reference || referenceId === scan[1]) {
-          respond(res, { error: 'Choose separate earlier and later local JPEGs.' }, 400);
+          respond(res, { error: 'Choose separate earlier and later local images.' }, 400);
           return;
         }
         if (later.width !== reference.width || later.height !== reference.height) {
-          respond(res, { error: 'Both JPEGs must have the same pixel dimensions and be aligned to the same sky.' }, 422);
+          respond(res, { error: 'Both images must have the same pixel dimensions and be aligned to the same sky.' }, 422);
           return;
         }
       }
@@ -385,8 +413,8 @@ const server = createServer(async (req, res) => {
         } else if (samples.has(scan[1])) {
           const id = scan[1];
           const example = samples.get(id);
-          if (!samplePyramids.has(id)) samplePyramids.set(id, await prepareSample(example));
-          const pyramid = samplePyramids.get(id);
+          if (!example.image.file) return respond(res, { error: 'Use a regional scan on this mosaic.' }, 400);
+          const pyramid = await pyramidFor(example.image);
           const candidates = await runScan(pyramid, mode, undefined, mode);
           respond(res, { candidates: toDisplayCoordinates(candidates, example.image, pyramid) });
         } else if (images.has(scan[1])) {

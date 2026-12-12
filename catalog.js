@@ -1,4 +1,4 @@
-import { pixelAt, separation, skyAt, skyBox } from './public/sky.js';
+import { calibration, pixelAt, separation, skyAt, skyBox } from './public/sky.js';
 
 const services = {
   simbad: 'https://simbad.cfa.harvard.edu/simbad/sim-tap/sync',
@@ -6,7 +6,7 @@ const services = {
 };
 
 // Single clicks have fixed search radii. For layers, enclose the bounded
-// Roman rectangle in a cone and let the viewer clip projected markers.
+// field rectangle in a cone and let the viewer clip projected markers.
 export function catalogQuery(image, params) {
   const source = params.get('source');
   if (!Object.hasOwn(services, source)) return;
@@ -16,8 +16,11 @@ export function catalogQuery(image, params) {
     box = skyBox(image, params.get('box'));
     if (!box) return;
     center = skyAt(image, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-    // Both fields have a maximum scale under 0.111 arcsec per pixel.
-    radius = Math.hypot(box.width, box.height) * 0.111 / 2;
+    // Bound both diagonal directions in the field's tangent plane. The
+    // inverse gnomonic projection can only shorten these distances.
+    const [a, b, c, d] = calibration(image).cd;
+    radius = 1800 * Math.max(...[-1, 1].map(sign => Math.hypot(
+      a * box.width + sign * b * box.height, c * box.width + sign * d * box.height)));
   } else {
     radius = Number(params.get('radius'));
     if (![3, 10, 30].includes(radius) || !params.get('x')?.trim() || !params.get('y')?.trim()) return;

@@ -59,7 +59,7 @@ export function catalogMessage(error, port) {
     return 'Cannot reach Plebescope. Check that the local server is running on port ' + port + ', then retry.';
   }
   if (error.status === 404) return 'This server lacks catalog support. Restart Plebescope with the updated code.';
-  if (error.status === 400) return 'Select a point inside this Roman image.';
+  if (error.status === 400) return 'Select a point inside this image.';
   if (error.status === 429) return 'Too many searches. Wait a moment before retrying.';
   return 'The catalog did not return a usable response. Try again shortly.';
 }
