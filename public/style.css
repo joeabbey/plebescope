@@ -358,7 +358,8 @@ main { grid-template-columns: minmax(0, 1fr) 21.5rem; }
 .switcher { grid-template-columns: 1fr 1fr 0.9fr 1.24fr; }
 .switcher:has(#catalog[hidden]) { grid-template-columns: 1fr 1fr 1.25fr; }
 .switcher button { font-size: 0.82rem; }
-.switcher .modified::after { content: ' •'; color: var(--mint); }
+.switcher .modified { position: relative; }
+.switcher .modified::after { content: ''; position: absolute; width: 4px; height: 4px; left: calc(50% - 2px); bottom: 3px; border-radius: 50%; background: var(--mint); }
 .image-bar { flex-wrap: wrap; }
 .file-detail { flex: 1 1 135px; }
 .view-actions { flex-wrap: wrap; }
@@ -418,3 +419,57 @@ main { grid-template-columns: minmax(0, 1fr) 21.5rem; }
   .view-actions { width: 100%; justify-content: space-between; }
   .view-actions button { flex: 1; }
 }
+
+/* Sky layers share the same viewport as the original tile canvas. */
+main { grid-template-columns: minmax(0, 1fr) 23rem; }
+.switcher { grid-template-columns: 1fr 0.9fr 1fr 0.9fr 1.24fr; }
+.switcher button { font-size: 0.79rem; }
+#observatory section { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
+#observatory h2 { margin-bottom: 0.6rem; }
+#observatory header { margin-bottom: 0.5rem; }
+#observatory header h2 { margin-bottom: 0; }
+#observatory p { margin-top: 0.5rem; }
+#observatory .toggle, #band-settings, .layer-toggle { font-size: 0.875rem; }
+#opacity { width: 100%; margin: 0.65rem 0 0; accent-color: var(--mint); }
+#opacity-value, #layer-credit a { color: var(--mint); }
+#observatory #layer-credit { margin-top: 1.2rem; font-size: 0.75rem; }
+.layer-toggle { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0; cursor: pointer; }
+.layer-toggle input { margin: 0; accent-color: var(--mint); width: 16px; height: 16px; }
+.layer-toggle small { margin-left: auto; color: var(--muted); font-size: 0.77rem; }
+#show-labels { margin-block: 0.45rem; }
+#retry-layers { margin-top: 0.6rem; }
+#measure { flex: 1; }
+#measure[aria-pressed=true] { color: var(--gold); border-color: currentColor; }
+#measure-info { white-space: pre-line; font-variant-numeric: tabular-nums; }
+#survey-window, #sky-drawing, #ruler { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+#survey-window img { position: absolute; max-width: none; }
+.peeking #survey-window, .comparing .tone-layer, .comparing .spike-preview { visibility: hidden !important; }
+#sky-drawing { z-index: 10; }
+.simbad { --ink: #7dd9ff; }
+.wise { --ink: #ffb891; }
+.key, .sky-pin::before { display: block; width: 12px; height: 12px; border: 1.5px solid var(--ink); border-radius: 50%; }
+.wise.key, .wise.sky-pin::before { border-radius: 1px; transform: rotate(45deg) scale(0.83); }
+.sky-pin { position: absolute; transform: translate(-50%,-50%); padding: 0; width: 20px; height: 20px; min-height: 0; border: none; background: transparent; pointer-events: auto; }
+.sky-pin::before { content: ''; position: absolute; inset: 3px; box-shadow: 0 0 2px #000, inset 0 0 2px #000; box-sizing: border-box; width: 14px; height: 14px; }
+.sky-pin span, #distance { position: absolute; white-space: nowrap; font: 12px/1.4 ui-monospace, monospace; padding: 2px 5px; border-radius: 4px; background: #0b1117e6; color: var(--ink); pointer-events: none; }
+.sky-pin span { display: none; left: 18px; top: -8px; }
+.sky-pin:hover, .sky-pin:focus-visible, .sky-pin[aria-pressed=true] { z-index: 2; background: #11182055; }
+.sky-pin[aria-pressed=true]::before { border-color: white; box-shadow: 0 0 6px var(--ink); }
+.sky-pin:hover span, .sky-pin:focus-visible span, .sky-pin[aria-pressed=true] span, .named .sky-pin.with-name span { display: block; }
+#ruler { z-index: 3; stroke: var(--gold); stroke-width: 2; fill: #181c23; filter: drop-shadow(0 0 2px black); }
+#distance { z-index: 4; color: var(--gold); transform: translate(-50%, -135%); }
+#viewer.measuring .openseadragon-canvas { cursor: crosshair !important; }
+@media (max-width: 940px) {
+  main { grid-template-columns: minmax(0, 1fr) 20rem; }
+  .inspector { padding: 0.62rem; }
+  .switcher { gap: 1px; }
+  .switcher button { font-size: 0.73rem; padding-inline: 1px; }
+}
+
+#viewer.measuring ~ #wipe #divider { pointer-events: none; }
+#viewer.measuring ~ #wipe #divider::after { display: none; }
+#viewer.picking ~ #sky-drawing .sky-pin { pointer-events: none; }
+#pin-detail select { width: 100%; margin-top: 0.5rem; }
+#pin-detail .metadata { font-size: 0.8rem; }
+#sky-drawing .sky-pin.reverse span { left: auto; right: 18px; }
+#sky-drawing .sky-pin:hover span, #sky-drawing .sky-pin:focus-visible span { color: white; }

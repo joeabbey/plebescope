@@ -1,3 +1,4 @@
+import { createObservatory } from './observatory.js';
 import { createDarkroom } from './darkroom.js';
 import { createArea, reviewKey, scanHistory, scanKey, ViewHistory, visibleBoxes } from './discovery.js';
 import { createInspector } from './inspector.js';
@@ -43,6 +44,14 @@ const area = createArea(ui, zoomer, () => activeImage, currentFrame, () => {
   renderOverlays();
 });
 const darkroom = createDarkroom(ui, zoomer, controls);
+const observatory = createObservatory(ui, zoomer, {
+  currentFrame, darkroom, request, switchPanel,
+  beginMeasure() {
+    clearTimeout(clickTimer);
+    if (pickingStar) pickStar();
+    area.stop();
+  },
+});
 const thumbnails = new IntersectionObserver(entries => {
   for (const { target, isIntersecting } of entries) {
     if (!isIntersecting || !target.isConnected) continue;
@@ -67,6 +76,7 @@ function controls() {
   historyControls();
   ui.bookmark.disabled = ui['copy-link'].disabled = !ready || busy;
   ui['inspect-center'].disabled = !ready;
+  for (const id of ['measure', 'band', 'show-simbad', 'show-wise']) ui[id].disabled = !ready;
   ui.fit.disabled = !ready;
   ui['zoom-in'].disabled = !ready;
   ui['zoom-out'].disabled = !ready;
@@ -77,7 +87,7 @@ function controls() {
   ui['undo-star'].hidden = stars.length === 0;
   ui['undo-star'].disabled = busy;
   ui['spike-visibility'].hidden = !stars.length;
-  ui.peek.hidden = !darkroom.active() && (!stars.length || !ui['spike-show'].checked);
+  ui.peek.hidden = ui['survey-window'].hidden && !darkroom.active() && (!stars.length || !ui['spike-show'].checked);
   if (ui.peek.hidden) peek(false);
   ui['spike-settings'].hidden = !pickingStar && !spikePoint;
   for (const id of spikeInputs) ui[id].disabled = busy || !ready;
@@ -171,6 +181,7 @@ function navigate(step) {
   goToFrame(decodeFrame(frame, activeImage), true);
   // Preserve the forward stack even if the viewport has changed shape.
   history.entries[history.index] = encodeFrame(currentFrame());
+  observatory.schedule();
   updateUrl();
   historyControls();
 }
@@ -319,13 +330,18 @@ function updateUrl() {
 
 function switchPanel(panel) {
   clearTimeout(clickTimer);
-  for (const id of ['explore', 'catalog', 'detect', 'darkroom']) {
+  for (const id of ['explore', 'layers', 'catalog', 'detect', 'darkroom']) {
     ui[id].setAttribute('aria-pressed', String(panel === id));
     ui[ui[id].getAttribute('aria-controls')].hidden = panel !== id;
   }
   if (panel !== 'detect') area.stop();
   else scanControls();
-  if (panel === 'darkroom') darkroom.update();
+  if (panel !== 'layers') observatory.cancelMeasure();
+  else if (pickingStar) pickStar();
+  if (panel === 'darkroom') {
+    if (ui.band.value) observatory.stopBand();
+    darkroom.update();
+  }
   document.querySelector('.inspector').scrollTop = 0;
   if (ready) {
     if (panel === 'catalog') inspector.readout();
@@ -375,6 +391,7 @@ function showImage(image) {
   clearTimeout(clickTimer);
   zoomer.gestureSettingsMouse.dblClickToZoom = Boolean(calibration(image));
   zoomer.gestureSettingsPen.dblClickToZoom = Boolean(calibration(image));
+  observatory.reset(image);
   inspector.reset(image);
   showField(image);
   const formatter = new Intl.NumberFormat();
@@ -427,6 +444,8 @@ function updateZoom() {
 }
 
 function pickStar() {
+  observatory.cancelMeasure();
+  if (ui.band.value) observatory.stopBand();
   area.stop();
   clearTimeout(clickTimer);
   pickingStar = !pickingStar;
@@ -500,6 +519,9 @@ zoomer.addHandler('tile-load-failed', event => {
 });
 zoomer.addHandler('animation', updateZoom);
 zoomer.addHandler('animation-finish', recordFrame);
+zoomer.addHandler('animation-finish', observatory.schedule);
+zoomer.addHandler('resize', observatory.schedule);
+zoomer.addHandler('update-viewport', observatory.draw);
 zoomer.addHandler('resize', updateZoom);
 zoomer.addHandler('canvas-click', event => {
   if (!ready || !event.quick || (!pickingStar && !calibration(activeImage))) return;
@@ -510,7 +532,7 @@ zoomer.addHandler('canvas-click', event => {
     if (!busy) reduceSpikes(imagePoint);
     return;
   }
-  if (!skyAt(activeImage, imagePoint)) return;
+  if (!skyAt(activeImage, imagePoint) || observatory.place(imagePoint)) return;
   // Give OpenSeadragon time to distinguish a zoom gesture from a lookup.
   clearTimeout(clickTimer);
   clickTimer = setTimeout(() => {
@@ -543,7 +565,7 @@ ui.mode.addEventListener('change', () => {
   updateUrl();
   showMode();
 });
-for (const id of ['explore', 'catalog', 'detect', 'darkroom']) {
+for (const id of ['explore', 'layers', 'catalog', 'detect', 'darkroom']) {
   ui[id].onclick = () => switchPanel(id);
 }
 ui['map-toggle'].onclick = () => {
@@ -561,7 +583,7 @@ function peek(active) {
   const show = active && !ui.peek.hidden;
   ui.viewer.classList.toggle('peeking', show);
   ui.original.hidden = !show;
-  ui.wipe.hidden = show || !ui.split.checked;
+  ui.wipe.hidden = show || !darkroom.splitActive();
 }
 ui.peek.onpointerdown = event => {
   ui.peek.setPointerCapture(event.pointerId);
@@ -570,6 +592,7 @@ ui.peek.onpointerdown = event => {
 ui.peek.onlostpointercapture = () => peek(false);
 window.addEventListener('blur', () => peek(false));
 window.addEventListener('keydown', event => {
+  if (event.key === 'Escape') observatory.cancelMeasure();
   if (ui.editor.open || event.ctrlKey || event.altKey || event.metaKey ||
       event.target.closest('input, textarea, select')) return;
   if (event.code === 'Space' && !ui.peek.hidden &&

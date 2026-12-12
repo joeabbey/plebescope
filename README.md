@@ -29,6 +29,16 @@ Use **Previous view** and **Next view** to retrace your steps. Each field keeps 
 
 For the Roman examples, **Copy link** captures the field and visible rectangle. The recipient needs a running copy of Plebescope at that address and port. A different screen shape can show extra sky around the rectangle. Links omit notes, uploads, scans and reduction settings.
 
+## Compare surveys and measure the sky
+
+Open **Layers** on Abell 3128 or Fornax A. These tools use the sky calibration of the two Roman releases. Uploaded JPEGs lack that calibration.
+
+- **Compare surveys** lets you drag a divider between Roman and a second survey. Try **Ultraviolet · GALEX AIS** at the Fornax A highlight, or select DES DR2 or DSS2 (optical), 2MASS (near-infrared) or AllWISE (infrared). Turn off **Split view** and reduce **Opacity** to blend the images. **Hold for original** reveals Roman. Opening Darkroom or picking a star ends the comparison and restores the Roman adjustments.
+- **Catalog overlays** mark SIMBAD sources with blue circles and AllWISE sources with orange diamonds. Click a marker to inspect the record. A selector appears when several markers overlap. **Show names** skips labels that would collide. The view refreshes after you finish panning or zooming. Each layer shows up to 120 records. SIMBAD prioritizes highly referenced entries among the nearest 1,501 records and AllWISE uses W1 brightness. A limited result is a sample. Zoom in or use the Catalog tab for a specific position.
+- **Measure** starts a ruler. Click two points or catalog markers. The line follows the image during navigation. The readout gives great-circle separation in arcseconds and arcminutes, distance in Roman pixels and position angle east of celestial north. Press **Escape** to cancel or **Clear ruler** to remove the line.
+
+[CDS HiPS2FITS](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) supplies color cutouts reprojected onto the visible Roman field. Enabling a survey or catalog sends the visible sky coordinates to the corresponding service. Cutouts are capped at 1,280 pixels on the long side. Resolution, coverage, observing dates and color processing vary. The alignment and ruler are approximate. Use calibrated scientific data for precision work. A missing or featureless cutout leaves the Roman image visible.
+
 ## Look up an object
 
 On **Abell 3128** or **Fornax A**, zoom in and click an object to open **Catalog**. Double-click to zoom, or use **Look up center** to search the center of the view. For example, choose the Fornax A highlight and click the bright nucleus of NGC 1316. While picking a star for spike reduction, a click selects the star instead.

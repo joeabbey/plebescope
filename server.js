@@ -12,7 +12,8 @@ import { scanPyramid } from './detector.js';
 import { anomalies, galaxies, galaxyCatalogue, galaxyClusters, galaxyMergers } from './sky-scan.js';
 import { supernovaCandidates } from './transients.js';
 import { extractTileRegion, extractSpikePatch, prepareSpikeReduction, renderSpikeReduction } from './spike-overlay.js';
-import { catalogQuery, lookup } from './catalog.js';
+import { surveyImage, surveyQuery } from './survey.js';
+import { catalogQuery, lookup, overlayRows } from './catalog.js';
 import { parseRegion } from './public/discovery.js';
 import { modes } from './public/modes.js';
 
@@ -53,6 +54,7 @@ const assets = new Map([
   ['/viewer.js', ['public/viewer.js', 'text/javascript; charset=utf-8']],
   ['/darkroom.js', ['public/darkroom.js', 'text/javascript; charset=utf-8']],
   ['/discovery.js', ['public/discovery.js', 'text/javascript; charset=utf-8']],
+  ['/observatory.js', ['public/observatory.js', 'text/javascript; charset=utf-8']],
   ['/sky.js', ['public/sky.js', 'text/javascript; charset=utf-8']],
   ['/inspector.js', ['public/inspector.js', 'text/javascript; charset=utf-8']],
   ['/explore.js', ['public/explore.js', 'text/javascript; charset=utf-8']],
@@ -255,6 +257,22 @@ const server = createServer(async (req, res) => {
       respond(res, sample.image);
       return;
     }
+    const survey = path.match(/^\/api\/survey\/(roman|fornax)$/);
+    if (req.method === 'GET' && survey) {
+      const query = surveyQuery(samples.get(survey[1]).image, url.searchParams);
+      if (!query) return respond(res, { error: 'Invalid survey area or band.' }, 400);
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      try {
+        const bytes = await surveyImage(query, controller.signal);
+        if (!bytes) return respond(res, { error: 'No detail in this survey area.' }, 422);
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' });
+        res.end(bytes);
+      } catch {
+        if (!res.destroyed) respond(res, { error: 'Survey unavailable.' }, 502);
+      }
+      return;
+    }
     const catalog = path.match(/^\/api\/catalog\/(roman|fornax)$/);
     if (req.method === 'GET' && catalog) {
       const query = catalogQuery(samples.get(catalog[1]).image, url.searchParams);
@@ -263,7 +281,7 @@ const server = createServer(async (req, res) => {
       res.once('close', () => controller.abort());
       try {
         const rows = await lookup(query, controller.signal);
-        respond(res, { rows });
+        respond(res, query.overlay ? overlayRows(query, rows) : { rows });
       } catch {
         if (!res.destroyed) respond(res, { error: 'Catalog unavailable. Try again.' }, 502);
       }
