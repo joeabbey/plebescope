@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -18,6 +18,7 @@ import { extractTileRegion, extractSpikePatch, prepareSpikeReduction, renderSpik
 import { surveyImage, surveyQuery } from './survey.js';
 import { catalogQuery, lookup, overlayRows } from './catalog.js';
 import { parseRegion } from './public/discovery.js';
+import { openImagery, sendImage, validTile } from './imagery.js';
 import { modes } from './public/modes.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -44,6 +45,11 @@ const assets = new Map([
 ]);
 
 const port = Number(process.env.PLEBESCOPE_PORT ?? process.env.LENS_VIEWER_PORT ?? 8884);
+// Keep uploads in the disposable session tree. Use a separate directory per
+// listener so tests and secondary instances cannot evict live scan inputs.
+const cacheRoot = process.env.PLEBESCOPE_CACHE_DIR ??
+  (port ? join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'plebescope', String(port)) : '');
+const imagery = await openImagery(cacheRoot);
 let processing = false;
 const samplePyramids = new Map();
 let spikeModel;
@@ -107,7 +113,7 @@ async function acceptImage(req, res) {
 // A failed download must not prevent a later retry.
 function pyramidFor(image) {
   if (!samplePyramids.has(image.id)) {
-    samplePyramids.set(image.id, prepareSample(image).catch(error => {
+    samplePyramids.set(image.id, imagery.pyramid(image, response => prepareSample(image, response)).catch(error => {
       samplePyramids.delete(image.id);
       throw error;
     }));
@@ -115,12 +121,10 @@ function pyramidFor(image) {
   return samplePyramids.get(image.id);
 }
 
-async function prepareSample(image) {
+async function prepareSample(image, response) {
   const path = await mkdtemp(join(cache, 'sample-'));
   try {
     const file = join(path, 'source');
-    const response = await fetch(image.file, { signal: AbortSignal.timeout(300_000) });
-    if (!response.ok) throw new Error('NASA’s source image is temporarily unavailable.');
     await pipeline(Readable.fromWeb(response.body), createWriteStream(file));
     const pyramid = await makePyramid(path, file);
     await rm(file);
@@ -170,9 +174,7 @@ function tileReader(image, example) {
       return join(pyramid.path, String(level), `${column}_${row}.jpeg`);
     }
     const file = `${column}_${row}.${image.format}`;
-    const response = await fetch(exampleTileUrl(example, level, file), { signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) throw new Error('Could not read all image tiles for this area.');
-    return Buffer.from(await response.arrayBuffer());
+    return (await imagery.get(exampleTileUrl(example, level, file))).data;
   };
 }
 
@@ -228,13 +230,13 @@ async function prepareSpikePreview(id, image, example, center, { radius, intensi
   };
 }
 
-async function serveFile(res, path, type, cached = false) {
+async function serveFile(res, path, type, policy = 'no-cache') {
   const file = createReadStream(path);
   try {
     await new Promise((resolve, reject) => file.once('open', resolve).once('error', reject));
     res.writeHead(200, {
       'Content-Type': type,
-      'Cache-Control': cached ? 'private, max-age=3600' : 'no-cache',
+      'Cache-Control': policy,
     });
     await pipeline(file, res);
   } catch (error) {
@@ -242,7 +244,19 @@ async function serveFile(res, path, type, cached = false) {
   }
 }
 
-const server = createServer(async (req, res) => {
+let draining = false;
+const active = new Set();
+const server = createServer((req, res) => {
+  if (draining && req.method !== 'GET') {
+    res.setHeader('Retry-After', '10');
+    return respond(res, { error: 'Restarting after the current job. Please retry shortly.' }, 503);
+  }
+  const job = handle(req, res);
+  active.add(job);
+  job.finally(() => active.delete(job));
+});
+
+async function handle(req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
@@ -261,11 +275,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && preview) {
       const image = fields.get(preview[1]);
       if (!image?.preview) return respond(res, { error: 'Unknown preview.' }, 404);
-      const response = await fetch(image.preview, { signal: AbortSignal.timeout(20000) });
-      if (!response.ok) return respond(res, { error: 'Preview unavailable.' }, 502);
-      const thumb = await sharp(Buffer.from(await response.arrayBuffer())).resize(600, 310).jpeg().toBuffer();
-      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
-      res.end(thumb);
+      sendImage(res, await imagery.get(image.preview, true), 'image/jpeg');
       return;
     }
     const survey = path.match(/^\/api\/survey\/([a-z0-9-]+)$/);
@@ -316,21 +326,17 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && tile) {
       const [, id, level, file, format] = tile;
       const example = samples.get(id);
-      if (example && !example.source && format === 'jpeg') {
+      if (example && !validTile(example.image, level, file)) {
+        return respond(res, { error: 'Unknown tile.' }, 404);
+      }
+      if (example?.source) {
+        const tile = await imagery.get(exampleTileUrl(example, level, file));
+        sendImage(res, tile, format === 'png' ? 'image/png' : 'image/jpeg');
+      } else if (example) {
         const pyramid = await pyramidFor(example.image);
-        await serveFile(res, join(pyramid.path, level, file), 'image/jpeg', true);
-      } else if (example?.image.format === format) {
-        const url = exampleTileUrl(example, level, file);
-        const upstream = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-        if (!upstream.ok) {
-          respond(res, { error: 'STScI tile unavailable.' }, upstream.status);
-          return;
-        }
-        const type = format === 'png' ? 'image/png' : 'image/jpeg';
-        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400' });
-        await pipeline(Readable.fromWeb(upstream.body), res);
+        await serveFile(res, join(pyramid.path, level, file), 'image/jpeg', 'private, max-age=3600');
       } else if (images.has(id)) {
-        await serveFile(res, join(images.get(id).path, level, file), 'image/jpeg', true);
+        await serveFile(res, join(images.get(id).path, level, file), 'image/jpeg', 'private, no-store');
       } else {
         respond(res, { error: 'Image unavailable.' }, 404);
       }
@@ -434,13 +440,20 @@ const server = createServer(async (req, res) => {
     if (!res.headersSent && !res.destroyed) respond(res, { error: error.message }, 502);
     else if (!res.destroyed) res.destroy();
   }
-});
+}
 
 server.listen(port, '127.0.0.1', () => console.log(`Plebescope · http://127.0.0.1:${server.address().port}`));
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, async () => {
-    server.close();
-    await rm(cache, { recursive: true, force: true });
-    process.exit();
-  });
+async function shutdown() {
+  if (draining) return;
+  draining = true;
+  console.log('Draining active requests before shutdown');
+  // A disconnected client can leave a scan running after its socket closes.
+  // Let it finish before removing the working directory. Keep serving the
+  // viewer while the existing scan completes, but refuse new POSTs.
+  await Promise.allSettled(active);
+  await new Promise(resolve => server.close(resolve));
+  await Promise.allSettled(active);
+  await imagery.close();
+  await rm(cache, { recursive: true, force: true });
 }
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, shutdown);
