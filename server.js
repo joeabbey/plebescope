@@ -77,6 +77,7 @@ const assets = new Map([
   ['/discovery.js', ['public/discovery.js', 'text/javascript; charset=utf-8']],
   ['/observatory.js', ['public/observatory.js', 'text/javascript; charset=utf-8']],
   ['/sky.js', ['public/sky.js', 'text/javascript; charset=utf-8']],
+  ['/lens-references.js', ['public/lens-references.js', 'text/javascript; charset=utf-8']],
   ['/inspector.js', ['public/inspector.js', 'text/javascript; charset=utf-8']],
   ['/explore.js', ['public/explore.js', 'text/javascript; charset=utf-8']],
   ['/modes.js', ['public/modes.js', 'text/javascript; charset=utf-8']],

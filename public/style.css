@@ -641,3 +641,13 @@ dialog .actions { justify-content: flex-end; margin-top: 1rem; }
 #viewer.measuring ~ .reticle, #viewer.picking ~ .reticle, #viewer.peeking ~ .reticle { display: none; }
 #wipe span + span, #original { right: 100px; }
 #camera-hint { margin-bottom: 1rem; }
+
+/* Point stays on the source image; its label stays upright as the camera rotates. */
+.lens-reference-marker {
+  width: 16px; height: 16px; box-sizing: border-box; border: 1.5px solid #e4bbff;
+  border-radius: 50%; box-shadow: 0 0 2px 1px #08080c; pointer-events: none;
+}
+.lens-reference-marker span {
+  position: absolute; left: 17px; top: -2px; padding: 1px 4px; border-radius: 3px;
+  color: #f0d7ff; background: #15101e; font: 12px/1.35 ui-monospace, monospace;
+}
