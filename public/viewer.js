@@ -11,6 +11,7 @@ import { createInspector } from './inspector.js';
 import { calibration, northAngle, skyAt } from './sky.js';
 import { createExplorer, drawThumbnail, decodeFrame, encodeFrame } from './explore.js';
 import { modes } from './modes.js';
+import { drawLensReferences, lensReferences } from './lens-references.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(element => [element.id, element]));
 await setupAccount(ui);
@@ -43,6 +44,7 @@ const showField = createExplorer(ui, currentFrame, goToFrame, () => viewLink().h
 const inspector = createInspector(ui, { request, renderOverlays, switchPanel, goToFrame, currentFrame });
 let clickTimer;
 let referenceImage;
+let publishedLensReferences = [];
 const results = new Map();
 const historyByField = new Map();
 let history;
@@ -88,6 +90,7 @@ function controls() {
   ui.bookmark.disabled = ui['copy-link'].disabled = !ready || busy;
   ui['inspect-center'].disabled = !ready;
   for (const id of ['measure', 'band', 'show-simbad', 'show-wise']) ui[id].disabled = !ready;
+  ui['show-lens-references'].disabled = ui['focus-lens-references'].disabled = !ready || busy;
   ui.fit.disabled = ui['image-compass'].disabled = !ready;
   ui['zoom-in'].disabled = !ready;
   ui['zoom-out'].disabled = !ready;
@@ -133,6 +136,7 @@ function renderOverlays() {
   }
   if (stars.length) requestAnimationFrame(darkroom.clipStars);
   inspector.draw(zoomer);
+  if (ui['show-lens-references'].checked) drawLensReferences(zoomer, publishedLensReferences);
   if (!ui.detection.hidden && ui.scope.value === 'custom' && area.current()) {
     const el = document.createElement('div');
     el.className = 'region-outline';
@@ -437,6 +441,9 @@ function showMode() {
 function showImage(image, rotation) {
   atlasRotation = rotation;
   activeImage = image;
+  publishedLensReferences = lensReferences(image);
+  ui['lens-references'].hidden = !publishedLensReferences.length;
+  ui['show-lens-references'].checked = false;
   referenceImage = undefined;
   spikePoint = undefined;
   pickingStar = false;
@@ -693,6 +700,18 @@ window.addEventListener('keyup', event => {
   if (event.code === 'Space') peek(false);
 });
 ui.choose.addEventListener('click', () => ui.file.click());
+ui['show-lens-references'].onchange = renderOverlays;
+ui['reset-layers'].addEventListener('click', () => {
+  ui['show-lens-references'].checked = false;
+  renderOverlays();
+});
+ui['focus-lens-references'].onclick = () => {
+  const bounds = resolveField(activeImage?.id)?.reference;
+  if (!ready || !bounds || !publishedLensReferences.length) return;
+  ui['show-lens-references'].checked = true;
+  renderOverlays();
+  goToFrame({ ...bounds, rotation: zoomer.viewport.getRotation(true) });
+};
 ui['choose-reference'].addEventListener('click', () => ui['reference-file'].click());
 ui.fit.addEventListener('click', () => zoomer.viewport.goHome());
 ui['zoom-in'].addEventListener('click', () => zoomer.viewport.zoomBy(1.5).applyConstraints());

@@ -89,6 +89,8 @@ For a direct telescope comparison, open [Webb’s Pandora’s Cluster](http://12
 
 [CDS HiPS2FITS](https://alasky.cds.unistra.fr/hips-image-services/hips2fits) supplies color cutouts reprojected onto the visible field. Enabling an external survey or catalog sends the visible sky coordinates to the corresponding service. Cutouts are capped at 1,280 pixels on the long side. Resolution, coverage, observing dates and color processing vary. The alignment and ruler are approximate. Use calibrated scientific data for precision work. A missing or featureless cutout leaves the original visible.
 
+On Roman’s **Abell 3128** field, **Layers → Published lens references** marks three images of one background-galaxy knot from [Furtak et al., Table 1](https://arxiv.org/html/2612.25143v1#S2.T1). Select **Zoom to the lens** to use the existing small reference region. These labels are independent of the detector and use the approximate sky calibration of the release image.
+
 ## Look up an object
 
 On any library image, zoom in and click an object to open **Catalog**. Double-click to zoom, or use **Look up center** to search the center of the view. For example, choose the Fornax A highlight and click the bright nucleus of NGC 1316. While picking a star for spike reduction, a click selects the star instead.
